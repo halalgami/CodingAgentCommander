@@ -2,7 +2,7 @@
   // Al Asturlab (⌘8): the observatory. Spec §5; every figure from the Go stats engine.
   import { onMount } from "svelte";
   import { EventsOn } from "../../../wailsjs/runtime/runtime.js";
-  import { app } from "../stores.svelte.js";
+  import { app, openSettings } from "../stores.svelte.js";
   import { ast, load, currentRange, queries, exportData } from "./asturlab.svelte.js";
   import { fmtTokens, fmtUSD, fmtDelta, fmtHours } from "./format.js";
   import { stackBars, punchcard, calendar, treemap } from "./geom.js";
@@ -121,7 +121,7 @@
       <p>Al Asturlab reads your project history, and history is off.</p>
       <p class="dim">Live now: {app.sessions?.length ?? 0} sessions.
         {#each (quota.now?.providers || []).filter((p) => p.supported).flatMap((p) => p.windows || []) as w}<span class="pill">{w.label} {Math.round(w.util)}%</span>{/each}</p>
-      <button class="primary" onclick={() => (app.drawer = "settings")}>Turn on history</button>
+      <button class="primary" onclick={() => openSettings("sessions")}>Turn on history</button>
     </div>
   {:else}
     {#if ast.view?.project}<ProjectPage projectKey={ast.view.project} range={r} />{/if}

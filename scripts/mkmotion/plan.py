@@ -86,6 +86,19 @@ def cap_frames(frames, max_frames):
     return kept, n - len(kept)
 
 
+def effective_fps(fps, total, kept):
+    """The frame rate that keeps a capped clip as long as the source. Dropping
+    half the frames but encoding at the source rate played loops 2-3x fast."""
+    if total <= 0 or kept <= 0 or kept >= total:
+        return fps
+    return fps * kept / total
+
+
+def natural_key(path):
+    """Sort key that orders frame2 before frame10 (plain sorting did not)."""
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", path)]
+
+
 def stage_outputs(work_dir, name):
     base = os.path.join(work_dir, name)
     return {

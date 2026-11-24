@@ -16,10 +16,10 @@ import {
   PackGenStyles, PackGenSlots, PackGenProviders, PackGenConditions,
   PackGenEstimate, PickPackGenBase, InspectPackGenBase, SetImagegenKey, ClearImagegenKey,
   BrowseCompanionPack, SetPackVariantFocus, ListCompanionPacks, SelectCompanionPack,
-  ExportCompanionPack, ImportCompanionPack, DeleteCompanionPack,
+  ExportCompanionPack, ImportCompanionPack, DeleteCompanionPack, NewClipPack,
 } from "../../../wailsjs/go/main/App.js";
 import { EventsOn } from "../../../wailsjs/runtime/runtime.js";
-import { toast, companionLoadPack } from "../stores.svelte.js";
+import { toast, companionRefresh, companionClearPack } from "../stores.svelte.js";
 import {
   PHASES, slotKey, phaseFor, selectedSlotsFrom, defaultPicks,
   conditionsFor as conditionsForIn, nextModel,
@@ -32,6 +32,8 @@ export { PHASES, slotKey };
 
 export const gen = $state({
   open: false,
+  /** Which panel tab shows: "create" or "browse" (the saved pack). */
+  tab: "create",
   /** Mirror of Go's PackGenState. null when no run exists. */
   run: null,
   /** The user's step, consulted ONLY when the run has no opinion. */
@@ -80,7 +82,8 @@ export const currentPhase = () => phaseFor(gen.run, gen.step);
 export const selectedSlots = () => selectedSlotsFrom(gen.picks);
 export const conditionsFor = (slot) => conditionsForIn(gen.conditions, slot);
 
-export async function openPackGen() {
+export async function openPackGen(tab = "create") {
+  gen.tab = tab === "browse" ? "browse" : "create";
   gen.open = true;
   gen.error = "";
   try {
@@ -167,7 +170,7 @@ export async function confirmDeletePack() {
     gen.confirmDelete = null;
     // Both views plus the figure: deleting the ACTIVE pack clears the
     // selection Go-side, so the sidebar has to be told as well.
-    await Promise.all([refreshBrowse(), refreshLibrary(), companionLoadPack()]);
+    await Promise.all([refreshBrowse(), refreshLibrary(), companionRefresh()]);
     // The active pack's identity may have just changed (deleting the active
     // pack clears it Go-side); a leftover add-picker selection would otherwise
     // apply to whatever pack ends up active next.
@@ -182,16 +185,36 @@ export async function confirmDeletePack() {
   }
 }
 
+/** Use no pack at all (the Settings grid's "None" card). */
+export async function clearPack() {
+  await companionClearPack();
+  await refreshLibrary();
+}
+
 export async function refreshLibrary() {
   try { gen.library = (await ListCompanionPacks()) ?? []; } catch { gen.library = []; }
 }
 
 /** Switch the active pack, then re-read both views so neither goes stale. */
+// An empty pack to fill with the owner's own loops (Settings → "New from
+// clips…"). Returns true when it was made, so the form can close.
+export async function newClipPack(name) {
+  gen.error = "";
+  try {
+    await NewClipPack(name);
+    await Promise.all([refreshBrowse(), refreshLibrary(), companionRefresh()]);
+    gen.addPicks = {};
+    gen.addCost = null;
+    toast("New pack " + name.trim() + " — add a loop to each state below");
+    return true;
+  } catch (e) { gen.error = "" + e; return false; }
+}
+
 export async function selectPack(p) {
   gen.error = "";
   try {
     await SelectCompanionPack(p.path);
-    await Promise.all([refreshBrowse(), refreshLibrary(), companionLoadPack()]);
+    await Promise.all([refreshBrowse(), refreshLibrary(), companionRefresh()]);
     // The add-picker's keys are global (slot|when), so a selection ticked
     // against the OLD pack would otherwise silently apply to the new one —
     // either billing a scene the user never meant to add, or firing a no-op
@@ -218,7 +241,7 @@ export async function importPack() {
   try {
     const name = await ImportCompanionPack();
     if (!name) return;                       // cancelled
-    await Promise.all([refreshBrowse(), refreshLibrary(), companionLoadPack()]);
+    await Promise.all([refreshBrowse(), refreshLibrary(), companionRefresh()]);
     // An import makes the imported pack active, i.e. a pack-identity change —
     // same reasoning as selectPack.
     gen.addPicks = {};
@@ -286,7 +309,7 @@ export async function nudgeFocus(v, focusX, focusY) {
     // Mood is part of the identity: a slot may hold several variants with the
     // same condition, and matching on condition alone moved the wrong row.
     await SetPackVariantFocus(v.slot, v.when, v.mood ?? "", focusX, focusY);
-    await Promise.all([refreshBrowse(), refreshLibrary(), companionLoadPack()]);
+    await Promise.all([refreshBrowse(), refreshLibrary(), companionRefresh()]);
   } catch (e) { gen.error = "" + e; }
 }
 
@@ -444,7 +467,7 @@ export async function saveRun() {
     gen.run = await SavePackGen();
     // The pack is now the active one, so the sidebar figure must pick it up
     // without waiting for a restart.
-    await Promise.all([companionLoadPack(), refreshBrowse(), refreshLibrary()]);
+    await Promise.all([companionRefresh(), refreshBrowse(), refreshLibrary()]);
     toast("Pack saved");
     // Clear the name. Leaving it filled is what put the next run on a
     // collision course with the pack that was just saved.

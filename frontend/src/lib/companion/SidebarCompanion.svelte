@@ -3,6 +3,7 @@
   import { app } from "../stores.svelte.js";
   import { prefs } from "../prefs.svelte.js";
   import { msSinceInput, msSinceOutput } from "../termbus.js";
+  import { artSrc } from "./loopsrc.js";
   import { RESOLVE_HZ } from "./pack.js";
   import { pickSlot, selectedSession } from "./slots.js";
 
@@ -54,6 +55,10 @@
   let visible = $state(1);         // 0..1, driven through the backdrop
   let lum = $state(1);             // limiter output -> filter: brightness()
   let frozen = $state(false);
+  // A hidden or minimised window has nobody watching the loop, so it shows the
+  // poster and the decoder has nothing to do.
+  let hidden = $state(typeof document !== "undefined" && document.hidden === true);
+  const onVisibility = () => { hidden = document.hidden === true; };
   let bubble = $state(null);
   // The dwell's held slot, mirrored into $state. `dwell.held()` itself reads a
   // plain closure variable, not a rune, so a template expression that calls it
@@ -70,18 +75,22 @@
   const hasPack = $derived(!!pack && !!pack.slots && Object.keys(pack.slots).length > 0);
   const selectedID = $derived(app.sessionKey.split(":")[0] || app.companionState.selected);
   const activeVariant = $derived(variantByID[shownID]);
-  // Motion is allowed under the same rule the ambient wash uses: the user
-  // opted into ambient motion, the OS is not asking for reduced motion, and
-  // we are not frozen for output/keystrokes. When it is not allowed we serve
-  // the still `file` poster, so the animation stops on a real frame instead of
-  // an <img> looping under a paused CSS layer.
-  const motionAllowed = $derived(prefs.ambientMotion && !reduced && !frozen);
-  const src = $derived(
-    !shownID ? ""
-      : (motionAllowed && activeVariant?.motionId)
-        ? "/media/pack/" + activeVariant.motionId
-        : "/media/pack/" + shownID
-  );
+  // Motion plays unless the user turned ambient motion off, the OS asks for
+  // reduced motion, or the window is hidden. It deliberately ignores `frozen`
+  // (output/keystroke freeze): Claude's spinner streams output almost
+  // constantly while working, so freezing on output meant the loop almost
+  // never showed and hard-cut to the poster, restarting from frame 1, several
+  // times a second (spec 2026-11-21 §7.1). `frozen` still calms the wash.
+  // When motion is not allowed we serve the still poster, so the animation
+  // stops on a real frame instead of an <img> looping under a paused layer.
+  const motionAllowed = $derived(prefs.ambientMotion && !reduced && !hidden);
+  const src = $derived(artSrc({
+    variant: activeVariant,
+    slot: slotByID[shownID],
+    loops: pack?.loops,
+    motionAllowed,
+  }));
+  const blend = $derived(pack?.loops?.blend === "oval");
 
   // Cover-fit has to crop somewhere, and where it crops decides whether the
   // face is in frame. The format carries focusX/focusY per variant for exactly
@@ -94,6 +103,16 @@
     const m = {};
     for (const list of Object.values(pack?.slots ?? {})) {
       for (const v of list ?? []) if (v?.id) m[v.id] = v;
+    }
+    return m;
+  });
+  // The slot each variant belongs to, so the state loop follows the variant on
+  // screen (including the resolver's fall-back to idle). First slot wins when
+  // one file is reused across slots.
+  const slotByID = $derived.by(() => {
+    const m = {};
+    for (const [slot, list] of Object.entries(pack?.slots ?? {})) {
+      for (const v of list ?? []) if (v?.id && !(v.id in m)) m[v.id] = slot;
     }
     return m;
   });
@@ -228,9 +247,11 @@
     };
     safeTick();
     iv = setInterval(safeTick, TICK_MS);
+    document.addEventListener("visibilitychange", onVisibility);
   });
 
   onDestroy(() => {
+    document.removeEventListener("visibilitychange", onVisibility);
     clearInterval(iv);
     clearTimeout(fadeTimer);
     iv = null;
@@ -251,7 +272,7 @@
   {#if hasPack}
     <figure class="frame" data-testid="companion-frame">
       {#if src}
-        <img class="art" data-testid="companion-art" {src} alt="" draggable="false"
+        <img class="art" class:blend data-testid="companion-art" {src} alt="" draggable="false"
           style:opacity={visible} style:object-position={artPosition} />
       {/if}
       <div class="wash" aria-hidden="true"></div>
@@ -369,6 +390,13 @@
   /* Suppression: pause, never reset. A reset snaps the figure, which is a
      bigger visual event than the motion it suppresses. */
   .region.frozen .art, .region.still .art { animation-play-state: paused; }
+  /* Edge blend B (spec 2026-11-21 §3): the clip's own background dissolves
+     into the panel. Applied to every image from a blending pack, so the
+     edges do not pop when the figure swaps between a loop and a still. */
+  .art.blend {
+    -webkit-mask-image: radial-gradient(ellipse 70% 75% at 50% 45%, #000 55%, transparent 100%);
+            mask-image: radial-gradient(ellipse 70% 75% at 50% 45%, #000 55%, transparent 100%);
+  }
 
   /* Decorative only. The wash suggests the monitor as the light source. */
   .wash {

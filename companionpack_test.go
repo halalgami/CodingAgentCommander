@@ -102,8 +102,10 @@ func TestPackConditionSlotMatrix(t *testing.T) {
 func TestLoadPackGood(t *testing.T) {
 	p, ids := loadPack(filepath.Join("testdata", "packs", "good"))
 
-	if len(p.Warnings) != 0 {
-		t.Fatalf("a valid pack must produce no warnings, got %v", p.Warnings)
+	// The fixture still declares a sprite strip, which now warns by design
+	// (strips are parsed but not rendered); nothing else may warn.
+	if len(p.Warnings) != 1 || !hasWarning(p.Warnings, "sprite strips are not rendered") {
+		t.Fatalf("a valid pack must produce only the sprite-strip notice, got %v", p.Warnings)
 	}
 	if p.Schema != 1 || p.Name != "Fixture Good" || !p.Alpha {
 		t.Fatalf("header wrong: %+v", p)
@@ -985,8 +987,8 @@ func TestPackMotionRegisteredAndServed(t *testing.T) {
 
 	p, ids := loadPack(dir)
 	v := p.Slots["idle"][0]
-	if v.MotionID != "idle-a-motion" {
-		t.Fatalf("MotionID = %q, want idle-a-motion", v.MotionID)
+	if want, _ := packContentID(filepath.Join(dir, "idle.webp")); v.MotionID != want {
+		t.Fatalf("MotionID = %q, want the motion file's content hash %q", v.MotionID, want)
 	}
 	got, ok := ids[v.MotionID]
 	if !ok || filepath.Base(got) != "idle.webp" {
@@ -996,5 +998,30 @@ func TestPackMotionRegisteredAndServed(t *testing.T) {
 		if strings.Contains(w, "unknown key \"motion\"") {
 			t.Fatalf("motion should be a known key, got warning: %s", w)
 		}
+	}
+}
+
+// The served URL is the only cache key WebKit honours (packContentID). A
+// motion id derived from the STILL's id kept the same URL when only the
+// motion file changed, so a re-imported pack showed the old animation until
+// restart (owner, 2026-11-23).
+func TestPackMotionIDChangesWithTheMotionFile(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "poster.png"), []byte("same still"), 0o644)
+	os.WriteFile(filepath.Join(dir, "loop.webp"), []byte("RIFF old WEBP"), 0o644)
+	os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"schema":1,"name":"m","canvas":{"w":8,"h":8},
+	  "slots":{"idle":[{"file":"poster.png","motion":"loop.webp"}]}}`), 0o644)
+	before, _ := loadPack(dir)
+	os.WriteFile(filepath.Join(dir, "loop.webp"), []byte("RIFF new WEBP"), 0o644)
+	after, ids := loadPack(dir)
+	b, a := before.Slots["idle"][0], after.Slots["idle"][0]
+	if b.ID != a.ID {
+		t.Fatalf("the still did not change, its id should not either")
+	}
+	if b.MotionID == a.MotionID {
+		t.Errorf("motion id %q unchanged after the motion file changed", a.MotionID)
+	}
+	if filepath.Base(ids[a.MotionID]) != "loop.webp" {
+		t.Errorf("motion id not registered: %v", ids)
 	}
 }

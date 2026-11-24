@@ -52,6 +52,7 @@ type packManifestVariant struct {
 	FocusY *float64          `json:"focusY,omitempty"`
 	Anim   *packManifestAnim `json:"anim,omitempty"`
 	Meta   map[string]string `json:"meta,omitempty"`
+	Motion string            `json:"motion,omitempty"`
 }
 
 type packManifest struct {
@@ -62,6 +63,9 @@ type packManifest struct {
 	Canvas  PackCanvas                       `json:"canvas"`
 	Alpha   bool                             `json:"alpha"`
 	Slots   map[string][]packManifestVariant `json:"slots"`
+	// Loops is the state-loop block, carried verbatim: the generator never
+	// creates loops, it only must not destroy the ones the loop editor wrote.
+	Loops json.RawMessage `json:"loops,omitempty"`
 }
 
 // packGenArt is one finished image on its way into a pack.
@@ -81,6 +85,13 @@ type packGenArt struct {
 	// variant and pinned all of them to the left.
 	FocusX *float64
 	FocusY *float64
+
+	// Hand-authored animated loop (the variant's `motion` file), carried as
+	// bytes because a regeneration rebuilds the pack in staging and promotion
+	// then deletes the old folder: whatever is not carried here is destroyed.
+	// MotionExt is the loader-whitelisted extension it was served under.
+	Motion    []byte
+	MotionExt string
 
 	// Provenance, written into the variant's meta. The pack format reserved
 	// these fields for exactly this purpose: a user who likes one image should
@@ -104,7 +115,8 @@ const packGenIdentityMethod = "instruction-edit-from-base"
 // already exist and should be a staging folder. Returns the number of image
 // files actually written, which is not necessarily len(arts) — see the
 // deduplication note below.
-func writePackManifest(dir, displayName string, arts []packGenArt) (int, error) {
+// loops is the pack's existing loops block (nil for none), written back as is.
+func writePackManifest(dir, displayName string, arts []packGenArt, loops json.RawMessage) (int, error) {
 	if len(arts) == 0 {
 		return 0, fmt.Errorf("no art to write")
 	}
@@ -168,6 +180,19 @@ func writePackManifest(dir, displayName string, arts []packGenArt) (int, error) 
 		// Carried only when set, so a fresh pack's manifest stays free of fields
 		// nobody chose and keeps rendering from the loader's defaults.
 		v.FocusX, v.FocusY = a.FocusX, a.FocusY
+		if len(a.Motion) > 0 {
+			mdigest := hex.EncodeToString(sha256Bytes(a.Motion))
+			mname, mseen := byDigest[mdigest]
+			if !mseen {
+				mname = packGenUniqueName(strings.TrimSuffix(name, filepath.Ext(name))+"-motion", a.MotionExt, usedNames)
+				if err := os.WriteFile(filepath.Join(dir, mname), a.Motion, 0o644); err != nil {
+					return written, fmt.Errorf("writing %s: %w", mname, err)
+				}
+				usedNames[mname] = true
+				byDigest[mdigest] = mname
+			}
+			v.Motion = mname
+		}
 		slots[a.Slot] = append(slots[a.Slot], v)
 	}
 
@@ -179,6 +204,7 @@ func writePackManifest(dir, displayName string, arts []packGenArt) (int, error) 
 		Canvas:  canvas,
 		Alpha:   alpha,
 		Slots:   slots,
+		Loops:   loops,
 	}
 	if m.Name == "" {
 		m.Name = "Generated pack"
@@ -238,6 +264,11 @@ func packGenFileName(a packGenArt, ext string, used map[string]bool) string {
 	if err != nil {
 		base = "variant"
 	}
+	return packGenUniqueName(base, ext, used)
+}
+
+// packGenUniqueName returns base+ext, numbered until it is not in used.
+func packGenUniqueName(base, ext string, used map[string]bool) string {
 	name := base + ext
 	for i := 2; used[name]; i++ {
 		name = fmt.Sprintf("%s-%d%s", base, i, ext)
@@ -313,6 +344,9 @@ const (
 	// time a decoder sees a header. Any real portrait is orders of magnitude
 	// under this.
 	packGenMaxBaseBytes = 64 << 20
+	// packGenMaxMotionBytes bounds a motion loop read back during a
+	// regeneration. A sane loop is a few MB; this only stops a runaway read.
+	packGenMaxMotionBytes = 256 << 20
 )
 
 // readFileLimited reads at most max bytes, and reports a file that exceeds the

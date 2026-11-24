@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"archive/zip"
 	"fmt"
 	"io"
@@ -206,7 +207,13 @@ func (a *App) importPackZip(src string) (string, error) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return "", err
 	}
-	dir, err := freePackDir(root, strings.TrimSuffix(filepath.Base(src), filepath.Ext(src)))
+	// The folder follows the pack's own name; an exported pack re-imported
+	// from "archive-3.zip" should not become a pack folder called archive-3.
+	want := packZipManifestName(zr)
+	if _, err := packGenSlug(want); err != nil {
+		want = strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))
+	}
+	dir, err := freePackDir(root, want)
 	if err != nil {
 		return "", err
 	}
@@ -222,6 +229,30 @@ func (a *App) importPackZip(src string) (string, error) {
 		return "", err
 	}
 	return dir, nil
+}
+
+// packZipManifestName reads the display name from the archive's manifest, or
+// "" when it has none or the manifest does not parse. Bounded: the entry is
+// attacker-sized like every other.
+func packZipManifestName(zr *zip.ReadCloser) string {
+	for _, f := range zr.File {
+		if f.Name != "manifest.json" || !f.Mode().IsRegular() {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return ""
+		}
+		defer rc.Close()
+		var m struct {
+			Name string `json:"name"`
+		}
+		if json.NewDecoder(io.LimitReader(rc, 1<<20)).Decode(&m) != nil {
+			return ""
+		}
+		return m.Name
+	}
+	return ""
 }
 
 func extractPackZip(zr *zip.ReadCloser, dir string) error {

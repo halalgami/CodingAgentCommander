@@ -152,7 +152,7 @@ class Runs(unittest.TestCase):
         import matte
         calls = []
         orig = matte._load_rembg
-        matte._load_rembg = lambda: (lambda data: calls.append(1) or data)
+        matte._load_rembg = lambda: ((lambda data, session=None: calls.append(1) or data), lambda: None)
         try:
             with tempfile.TemporaryDirectory() as d:
                 frames = make_frames(os.path.join(d, "fr"), 6)
@@ -185,3 +185,36 @@ class Runs(unittest.TestCase):
                                    "--canvas", "16x16"])
             self.assertEqual(rc, 0, err)
             self.assertLess(pixel00(os.path.join(d, "w/w/out/w.png"))[3], 255)
+
+
+# 2026-11-20 review follow-ups (fixed 2026-11-23).
+@needs_tools
+class ReviewFollowUps(unittest.TestCase):
+    def test_capping_frames_keeps_the_clip_duration(self):
+        # 8 frames at 6 fps is 1.33 s; capped to 4 frames each must last twice
+        # as long, or the loop plays 2x too fast.
+        with tempfile.TemporaryDirectory() as d:
+            frames = make_frames(os.path.join(d, "fr"), 8, "8x8")
+            rc, _, err = run_main([frames, "-o", "c", "--work-dir", os.path.join(d, "w"),
+                                   "--canvas", "8x8", "--fps", "6", "--max-frames", "4", "--no-pingpong"])
+            self.assertEqual(rc, 0, err)
+            rows = frame_rows(webp_info(os.path.join(d, "w/c/out/c.webp")))
+            self.assertEqual(len(rows), 4)
+            self.assertEqual(rows[0][6], "333", rows[0])
+
+    def test_pingpong_is_off_by_default(self):
+        with tempfile.TemporaryDirectory() as d:
+            frames = make_frames(os.path.join(d, "fr"), 4, "8x8")
+            rc, _, err = run_main([frames, "-o", "p", "--work-dir", os.path.join(d, "w"), "--canvas", "8x8"])
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(len(frame_rows(webp_info(os.path.join(d, "w/p/out/p.webp")))), 4)
+
+    def test_frames_are_ordered_by_number_not_alphabet(self):
+        # frame2 must come before frame10: alphabetical order put 10 first.
+        with tempfile.TemporaryDirectory() as d:
+            src = make_frames(os.path.join(d, "raw"), 3, "8x8")
+            fr = os.path.join(d, "fr"); os.makedirs(fr)
+            for i, n in enumerate([1, 2, 10]):
+                shutil.copy(os.path.join(src, f"f_{i:04d}.png"), os.path.join(fr, f"frame{n}.png"))
+            self.assertEqual([os.path.basename(f) for f in mkmotion._list_frames(fr)],
+                             ["frame1.png", "frame2.png", "frame10.png"])

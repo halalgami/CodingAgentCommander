@@ -120,6 +120,10 @@ type PackVariant struct {
 	Meta      map[string]string `json:"meta"`
 	Motion    string            `json:"motion"`
 	MotionID  string            `json:"motionId"`
+	// StandIn marks a variant the loader made up on a state loop's poster
+	// because the state has a loop but no stills. It is not in the manifest,
+	// so anything that rewrites the manifest must skip it.
+	StandIn bool `json:"standIn,omitempty"`
 }
 
 type Pack struct {
@@ -130,6 +134,7 @@ type Pack struct {
 	Canvas   PackCanvas               `json:"canvas"`
 	Alpha    bool                     `json:"alpha"`
 	Slots    map[string][]PackVariant `json:"slots"`
+	Loops    *PackLoops               `json:"loops"`
 	Warnings []string                 `json:"warnings"`
 }
 
@@ -161,7 +166,7 @@ func packCondAllowed(cond, slot string) bool {
 // fields an older Commander still loads (§5.10).
 var packTopKeys = map[string]bool{
 	"schema": true, "name": true, "author": true, "license": true,
-	"canvas": true, "alpha": true, "slots": true,
+	"canvas": true, "alpha": true, "slots": true, "loops": true,
 }
 var packVariantKeys = map[string]bool{
 	"id": true, "file": true, "mood": true, "rarity": true, "when": true,
@@ -250,6 +255,12 @@ func loadPack(dir string) (Pack, map[string]string) {
 	// longer rendered.
 
 	validatePackSlots(&p, dir, raw, ids)
+	// Loops run after the slots so a state that has only a loop can be given
+	// a variant on its poster, and the idle requirement is judged after that.
+	validatePackLoops(&p, dir, raw, ids)
+	if len(p.Slots["idle"]) == 0 {
+		p.warnf("no usable variants in the required `idle` slot; the room will show the built-in placeholder")
+	}
 	return p, ids
 }
 
@@ -418,10 +429,6 @@ func validatePackSlots(p *Pack, dir string, raw map[string]json.RawMessage, ids 
 		}
 		p.Slots[slot] = kept
 	}
-
-	if len(p.Slots["idle"]) == 0 {
-		p.warnf("no usable variants in the required `idle` slot; the room will show the built-in placeholder")
-	}
 }
 
 // resolvePackFile whitelists the extension and confirms the file exists,
@@ -500,6 +507,10 @@ func validatePackAnim(p *Pack, dir, slot, label string, v *PackVariant, ids map[
 	if v.Anim == nil {
 		return
 	}
+	// Sprite strips were the original animation design and were never wired to
+	// the renderer; `motion` (per variant) and `loops` (per state) replaced
+	// them. Still parsed so old packs load, but say plainly it does nothing.
+	p.warnf("slot %q variant %q: sprite strips are not rendered; use motion", slot, label)
 	strip, ok := resolvePackFile(p, dir, slot, label, v.Anim.Strip)
 	if !ok {
 		v.Anim = nil
@@ -540,7 +551,16 @@ func validatePackMotion(p *Pack, dir, slot, label string, v *PackVariant, ids ma
 		v.Motion = ""
 		return
 	}
-	id := v.ID + "-motion"
+	// Content-addressed like a still: the URL is the only cache key WebKit
+	// honours, and an id derived from the still's id kept the same URL when
+	// only the motion file changed (a re-import showed the old animation).
+	h, err := packContentID(path)
+	if err != nil {
+		p.warnf("slot %q variant %q: motion %q could not be read and was dropped: %v", slot, label, v.Motion, err)
+		v.Motion = ""
+		return
+	}
+	id := h
 	if existing, clash := ids[id]; clash && existing != path {
 		p.warnf("slot %q variant %q: motion id %q collides with another media id; motion was dropped", slot, label, id)
 		v.Motion = ""
@@ -741,6 +761,10 @@ func (a *App) servePackMedia(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		// Thumbnails of packs in the library that are not the active one.
 		path, ok = a.packLibrary[id]
+	}
+	if !ok {
+		// The loop editor's preview, from its temp folder.
+		path, ok = a.loopPreviews[id]
 	}
 	a.packMu.Unlock()
 	if !ok {

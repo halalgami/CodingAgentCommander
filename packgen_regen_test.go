@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"os"
@@ -480,7 +481,7 @@ func TestListCompanionPacks(t *testing.T) {
 	}
 	if _, err := writePackManifest(second, "Another", []packGenArt{
 		{Slot: "idle", Image: testPNG(t, 12, 20, 44, false)},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -532,7 +533,7 @@ func TestListSkipsStagingAndBackupFolders(t *testing.T) {
 		}
 		if _, err := writePackManifest(dir, "Transient", []packGenArt{
 			{Slot: "idle", Image: testPNG(t, 8, 8, 7, false)},
-		}); err != nil {
+		}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -571,7 +572,7 @@ func TestLibraryThumbnailsSurviveSelectingAPack(t *testing.T) {
 	}
 	if _, err := writePackManifest(second, "Another", []packGenArt{
 		{Slot: "idle", Image: testPNG(t, 12, 20, 44, false)},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -616,7 +617,7 @@ func TestSelectCompanionPackSwitchesTheActiveOne(t *testing.T) {
 	}
 	if _, err := writePackManifest(second, "Another", []packGenArt{
 		{Slot: "idle", Image: testPNG(t, 12, 20, 44, false)},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -733,7 +734,7 @@ func TestDeleteRemovesTheRequestedPackAndNothingElse(t *testing.T) {
 	}
 	if _, err := writePackManifest(keep, "Keeper", []packGenArt{
 		{Slot: "idle", Image: testPNG(t, 10, 14, 21, false)},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	paths, _ := packGenPathsFor("Test Pack")
@@ -811,7 +812,7 @@ func TestRegenerateTargetsTheFolderNotTheDisplayName(t *testing.T) {
 	if _, err := writePackManifest(twin, "Test Pack", []packGenArt{
 		{Slot: "idle", Image: testPNG(t, 16, 22, 90, false)},
 		{Slot: "working", Image: testPNG(t, 16, 22, 91, false)},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := writePackBase(twin, testPNG(t, 20, 28, 60, false)); err != nil {
@@ -856,7 +857,7 @@ func TestRegenerateRefusesAPathOutsideThePacksFolder(t *testing.T) {
 	if _, err := writePackManifest(outside, "Elsewhere", []packGenArt{
 		{Slot: "idle", Image: testPNG(t, 12, 16, 33, false)},
 		{Slot: "working", Image: testPNG(t, 12, 16, 34, false)},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := writePackBase(outside, testPNG(t, 12, 16, 35, false)); err != nil {
@@ -964,7 +965,7 @@ func TestFocusEditsTheVariantTheUserActuallyPicked(t *testing.T) {
 	if _, err := writePackManifest(pack, "Hand made", []packGenArt{
 		{Slot: "idle", Mood: "happy", Image: testPNG(t, 10, 14, 11, false)},
 		{Slot: "idle", Mood: "sad", Image: testPNG(t, 10, 14, 12, false)},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	a := NewApp()
@@ -1043,5 +1044,92 @@ func TestBrowseNeverReturnsNilSlices(t *testing.T) {
 	}
 	if got.Missing {
 		t.Error("a present pack was reported missing")
+	}
+}
+
+// addVariantMedia hand-edits a saved pack the way an author following the
+// mkmotion README does: drop a file into the folder and point one variant's
+// key at it. setKey writes the reference into the variant's JSON object.
+func addVariantMedia(t *testing.T, live, slot, file string, data []byte, setKey func(v map[string]any)) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(live, file), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(live, "manifest.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	list := doc["slots"].(map[string]any)[slot].([]any)
+	setKey(list[0].(map[string]any))
+	out, _ := json.MarshalIndent(doc, "", "  ")
+	if err := os.WriteFile(path, out, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeWebp is enough for the loader, which checks extension and existence but
+// never decodes a motion file.
+var fakeWebp = []byte("RIFF\x10\x00\x00\x00WEBPVP8 hand-authored motion")
+
+func regenAndSave(t *testing.T, f *packGenFixture, slot string) {
+	t.Helper()
+	if _, err := f.app.StartPackGen(regenRequest(f, PackGenSlot{Slot: slot})); err != nil {
+		t.Fatal(err)
+	}
+	f.waitDone(t)
+	if _, err := f.app.SavePackGen(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func motionBytesOf(t *testing.T, live, slot string) []byte {
+	t.Helper()
+	p, ids := loadPack(live)
+	vs := p.Slots[slot]
+	if len(vs) == 0 || vs[0].MotionID == "" {
+		t.Fatalf("slot %q lost its motion; warnings: %v", slot, p.Warnings)
+	}
+	raw, err := os.ReadFile(ids[vs[0].MotionID])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// Regeneration rebuilds the manifest from the pack's art and promotion deletes
+// the old folder, so anything the rebuild does not carry is destroyed. A
+// hand-added motion loop on a slot the user did NOT touch must survive.
+func TestRegenerationKeepsMotionOnUntouchedSlots(t *testing.T) {
+	f := newPackGenFixture(t)
+	saveOnePack(t, f)
+	paths, _ := packGenPathsFor("Test Pack")
+	addVariantMedia(t, paths.Live, "idle", "idle-loop.webp", fakeWebp,
+		func(v map[string]any) { v["motion"] = "idle-loop.webp" })
+
+	regenAndSave(t, f, "working")
+
+	if got := motionBytesOf(t, paths.Live, "idle"); string(got) != string(fakeWebp) {
+		t.Errorf("motion bytes changed: %q", got)
+	}
+}
+
+// The loop belongs to the slot, like the crop: replacing the still poster must
+// not throw away an animation the user authored by hand.
+func TestRegenerationKeepsMotionOnTheReplacedSlot(t *testing.T) {
+	f := newPackGenFixture(t)
+	saveOnePack(t, f)
+	paths, _ := packGenPathsFor("Test Pack")
+	addVariantMedia(t, paths.Live, "working", "work-loop.webp", fakeWebp,
+		func(v map[string]any) { v["motion"] = "work-loop.webp" })
+
+	regenAndSave(t, f, "working")
+
+	if got := motionBytesOf(t, paths.Live, "working"); string(got) != string(fakeWebp) {
+		t.Errorf("motion bytes changed: %q", got)
 	}
 }

@@ -154,13 +154,11 @@ test("only the first variant of each bg slot counts, per §5.8", () => {
   assert.deepEqual(validateDecoded(pack, {}), []);
 });
 
-test("a sprite strip is budgeted as frames x frame area", () => {
+test("a sprite strip is not budgeted: strips are not rendered", () => {
   const pack = canvasPack(SMALL, {
     idle: [{ id: "loop", file: "a.png", anim: { strip: "s.png", frames: 24, fps: 8 } }],
   });
-  const warnings = validateDecoded(pack, {});
-  assert.equal(warnings.length, 1, "24 frames x 3.86 MiB = 92.6 MiB should warn");
-  assert.match(warnings[0], /peak working set/);
+  assert.deepEqual(validateDecoded(pack, {}), []);
 });
 
 test("decoded dimensions, not the manifest, drive the budget", () => {

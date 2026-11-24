@@ -81,7 +81,7 @@ func TestGeneratedPackGetsTheCentredDefault(t *testing.T) {
 	dir := stagingDir(t)
 	if _, err := writePackManifest(dir, "x", []packGenArt{
 		{Slot: "idle", Image: testPNG(t, 24, 40, 5, false)},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	p, _ := loadPack(dir)

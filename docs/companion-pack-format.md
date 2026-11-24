@@ -50,12 +50,16 @@ these (e.g. `bg_running` is not `bg_active`).
   "slots": {
     "idle": [
       { "id": "idle-a", "file": "idle_a.png", "focusX": 0.5, "focusY": 0.28, "headScale": 0.22,
-        "anim": { "strip": "idle_a_strip.png", "frames": 12, "fps": 8 } },
+        "motion": "idle_a_loop.webp" },
       { "id": "idle-night", "file": "night.png", "when": "lateNight" },
       { "id": "idle-secret", "file": "secret.png", "rarity": 0.02 }
     ],
     "working": [ { "id": "work-a", "file": "work.png", "mood": "relaxed" } ],
     "bg_running": [ { "id": "bgr", "file": "bg_run.png" } ]
+  },
+  "loops": {
+    "blend": "oval",
+    "slots": { "working": { "motion": "loop-working.webp", "poster": "loop-working.png" } }
   }
 }
 ```
@@ -84,7 +88,9 @@ Images must be sRGB and are normalised on load.
 - `focusX`, `focusY`, `headScale` — registration. A single Y pins the eye line
   and nothing else; face X and head scale are what make two generated variants
   read as one person under a transition.
-- `anim` — see §3.
+- `motion` — an animated WebP that plays instead of `file`; see §3.
+- `anim` — a sprite strip from the original design. Parsed so old packs load,
+  but **not rendered**; the loader warns. Use `motion`.
 - `meta` — `{ tool, model, prompt, seed, identityMethod, generatedAt }`. Free
   now, impossible to backfill, and required to regenerate one variant or hold
   a character across a set.
@@ -99,23 +105,55 @@ crops the bottom rather than the head. This is guidance for authors and for
 generator prompt templates, not a validation rule: a full-body pack still loads
 and still works, it just reads smaller.
 
-## 3. Animated idle loops
+## 3. Animation: scene motion and state loops
 
-A variant may loop. The mechanism is a **sprite strip plus CSS `steps()`**, not
-GIF:
+There are two ways a pack animates. Both use **animated WebP** (GIF is 256
+colours with dithering, which bands badly on dark gradients). Sprite strips
+(`anim`) were the original design and were never rendered; they are parsed for
+old packs and warned about.
 
-- GIF is 256 colours with dithering, which bands badly on dark gradients, and
-  carries no real alpha.
-- An `<img>`-hosted animation cannot be frame-paused, which breaks the
-  freeze-during-output rule.
-- A sprite strip animates via `background-position` with
-  `animation-play-state: paused` for suppression — compositor-driven,
-  alpha-safe, deterministic, and testable.
+**Scene motion** — a variant's `motion` field names an animated WebP that plays
+instead of that variant's still `file` in a state that has no loop.
+Hand-authored; regeneration keeps it.
 
-`anim: { strip, frames, fps }` with `frames ≤ 24` and `fps ≤ 12`. The still
-`file` remains required and is what shows when animation is suppressed or
-unsupported. Animated WebP is accepted as an alternative with a warning that it
-cannot be frame-paused and will be hidden rather than frozen during output.
+**State loops** — the top-level `loops` block gives each state one loop that
+plays whenever that state shows, over any variant's own `motion`:
+
+```json
+"loops": {
+  "blend": "oval",
+  "slots": { "working": { "motion": "loop-working.webp", "poster": "loop-working.png" } }
+}
+```
+
+- Only the six foreground states can loop (`idle`, `working`, `awaiting`,
+  `done`, `error`, `bored`); anything else is warned about and ignored.
+- `motion` must be `.webp`; `poster` (`.png` or `.webp`) is the loop's first
+  frame and shows when motion is not allowed. Both must sit at the **top of the
+  pack folder**.
+- A state with a loop and no variants is valid: the poster stands in as its
+  still, so a loops-only pack (even its `idle`) works.
+- `blend` is `"oval"` (default) or `"none"`. Oval fades every image's edges into
+  the sidebar with a soft radial mask, which suits clips shot on a dark
+  background.
+- Loops over 4 MB load with a warning.
+- Commander makes loops in **Settings → Companion → Motion loops**: pick a clip,
+  it finds the best loop window, you trim and crossfade, and it writes the two
+  files and the manifest entry. The source clip and the editor's settings go in
+  `_loops/<state>.source.<ext>` and `_loops/<state>.json`, so a loop can be
+  re-edited later. **`_loops/` is never served, never exported and ignored on
+  import**: an exported pack animates but carries no source clips.
+
+**What shows**, for the variant the resolver picked: its state's loop (its
+poster when motion is not allowed), else its own `motion`, else its still
+`file`. The loop comes first since 2026-11-23: a re-imported pack whose stills
+still carried an old `motion` used to play that over every loop made for it.
+
+A pack made only of loops starts in **Settings → Companion → New from
+clips…**: it is an empty pack (`"slots": {}`) that you fill state by state
+with Add loop…. Until the first loop, the sidebar shows its placeholder. Motion plays while sessions work and
+stream output; it falls back to the still or poster only when ambient motion is
+off in Commander, the OS asks for reduced motion, or the window is hidden.
 
 ## 4. Conditions
 

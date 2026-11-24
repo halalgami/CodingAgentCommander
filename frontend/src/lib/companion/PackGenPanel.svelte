@@ -10,7 +10,7 @@
     setStaging, syncModel, activeProvider, refreshCost, pickBase, saveKey,
     clearKey, startRun, cancelRun, saveRun, discardRun,
     promptFor, setPromptFor, regenerateVariant, nudgeFocus, selectPack,
-    exportPack, importPack, askDeletePack, cancelDeletePack, confirmDeletePack,
+    exportPack, importPack, askDeletePack,
     cancelOverwrite, addScenes, toggleAddPick, setAddStaging,
   } from "./packgen.svelte.js";
   import { PHASES, slotKey, blockerFor, statusText, costLine, addableScenes, runHoldsArt, selectedAddSlots } from "./packgen-logic.js";
@@ -19,7 +19,6 @@
 
   // The browser is a TAB, not a phase: it looks at the pack already saved,
   // which has nothing to do with where a run has got to.
-  let tab = $state("create");
   const saved = $derived(gen.browse);
   const fmtDate = (s) => (s ? new Date(s).toLocaleString() : "");
 
@@ -81,15 +80,15 @@
     </header>
 
     <nav class="tabs" data-testid="packgen-tabs">
-      <button class:on={tab === "create"} data-testid="packgen-tab-create"
-        onclick={() => (tab = "create")}>Create</button>
-      <button class:on={tab === "browse"} data-testid="packgen-tab-browse"
-        onclick={() => (tab = "browse")}>
+      <button class:on={gen.tab === "create"} data-testid="packgen-tab-create"
+        onclick={() => (gen.tab = "create")}>Create</button>
+      <button class:on={gen.tab === "browse"} data-testid="packgen-tab-browse"
+        onclick={() => (gen.tab = "browse")}>
         Saved pack{saved?.variants?.length ? ` (${saved.variants.length})` : ""}
       </button>
     </nav>
 
-    {#if tab === "browse"}
+    {#if gen.tab === "browse"}
       <div class="body" data-testid="packgen-browse">
         {#if gen.error}<p class="err" data-testid="packgen-error">{gen.error}</p>{/if}
         <!-- The library comes FIRST: with several packs, "which one am I
@@ -201,7 +200,7 @@
                   <div class="actions">
                     <button class="primary" data-testid="packgen-regen-{v.slot}"
                       disabled={!saved.hasBase || gen.busy || gen.run?.status === "running"}
-                      onclick={() => { regenerateVariant(v); tab = "create"; }}>
+                      onclick={() => { regenerateVariant(v); gen.tab = "create"; }}>
                       Regenerate this scene{costOne ? ` — ${costOne}` : ""}
                     </button>
                   </div>
@@ -251,7 +250,7 @@
               <div class="actions">
                 <button class="primary" data-testid="packgen-add-go"
                   disabled={!!addBlocker || gen.busy}
-                  onclick={() => { addScenes(); tab = "create"; }}>
+                  onclick={() => { addScenes(); gen.tab = "create"; }}>
                   {gen.busy ? "Starting…" : `Add ${addCount} scene${addCount === 1 ? "" : "s"}`}
                 </button>
               </div>
@@ -504,35 +503,6 @@
     </div>
   {/if}
 
-  {#if gen.confirmDelete}
-    <div class="confirm-backdrop" data-testid="packgen-delete-backdrop"
-      onclick={cancelDeletePack} aria-hidden="true"></div>
-    <div class="confirm" role="alertdialog" aria-modal="true"
-      aria-label="Delete this pack" data-testid="packgen-delete-confirm"
-      onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); cancelDeletePack(); } }}
-      tabindex="-1"
-      {@attach (el) => { el.focus(); }}>
-      <h3>Delete “{gen.confirmDelete.name}”?</h3>
-      <p>
-        This permanently removes {gen.confirmDelete.scenes}
-        image{gen.confirmDelete.scenes === 1 ? "" : "s"} and cannot be undone.
-        {#if gen.confirmDelete.active}
-          It is the pack currently in use, so the companion will have none until
-          you pick another.
-        {/if}
-      </p>
-      <p class="dim mono">{gen.confirmDelete.path}</p>
-      <p class="dim">Export it first if you want a copy you can restore.</p>
-      <div class="actions">
-        <button class="ghost" data-testid="packgen-delete-cancel"
-          onclick={cancelDeletePack}>Keep it</button>
-        <button class="danger" data-testid="packgen-delete-go"
-          disabled={gen.busy} onclick={confirmDeletePack}>
-          {gen.busy ? "Deleting…" : "Delete permanently"}
-        </button>
-      </div>
-    </div>
-  {/if}
 {/if}
 
 <style>

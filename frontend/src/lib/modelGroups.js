@@ -1,9 +1,10 @@
 // Pure provider-grouping for every model list in the app. No Svelte, no store
 // access — node-testable, like prefsData.js and fuzzy.js.
 //
-// Deliberately NOT in stores.svelte.js: the public export overlays that file
-// wholesale from scripts/_public-overrides/, and that copy runs behind main,
-// so anything added there is silently dropped from the public mirror.
+// Kept out of stores.svelte.js historically: the public export used to replace
+// that file with a hand-kept copy that ran behind main. The copy is gone (the
+// export now strips @overlay-fenced lines instead), but this module stays
+// separate because it is pure and node-testable.
 
 // Display names. Duplicated from stores.svelte.js's providerLabel on purpose —
 // importing from stores would drag this module into the override problem above,

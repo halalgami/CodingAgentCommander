@@ -216,11 +216,11 @@ function sum(list) {
   return list.reduce((a, b) => a + b, 0);
 }
 
-// A sprite strip costs frames x frame area (spec §5.9); the still `file` is the
-// same bitmap re-used, so it is not counted twice.
+// One decoded bitmap per variant. Sprite strips (`anim`) used to be budgeted at
+// frames x frame area, but they are not rendered (Go warns), so counting them
+// warned about memory the page never spends.
 function bitmapBytes(variant, decoded, cw, ch) {
   const w = decoded ? decoded.w : cw;
   const h = decoded ? decoded.h : ch;
-  const frames = positive(variant.anim?.frames) > 1 ? variant.anim.frames : 1;
-  return w * h * 4 * frames;
+  return w * h * 4;
 }

@@ -25,3 +25,30 @@ class MatteRun(unittest.TestCase):
             outs = matte.matte_dir(src, os.path.join(d, "out"))
             self.assertEqual(len(outs), 2)
             self.assertTrue(all(os.path.exists(o) for o in outs))
+
+
+class MatteSession(unittest.TestCase):
+    def test_model_is_loaded_once_for_all_frames(self):
+        import types
+        calls = {"sessions": 0, "removes": []}
+        fake = types.ModuleType("rembg")
+        def new_session(*a, **k):
+            calls["sessions"] += 1
+            return "S"
+        def remove(data, session=None, **k):
+            calls["removes"].append(session)
+            return data
+        fake.new_session, fake.remove = new_session, remove
+        saved = sys.modules.get("rembg")
+        sys.modules["rembg"] = fake
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                files = []
+                for i in range(3):
+                    p = os.path.join(d, f"f_{i}.png"); open(p, "wb").write(b"x"); files.append(p)
+                matte.matte_files(files, os.path.join(d, "out"))
+        finally:
+            if saved is None: sys.modules.pop("rembg", None)
+            else: sys.modules["rembg"] = saved
+        self.assertEqual(calls["sessions"], 1)
+        self.assertEqual(calls["removes"], ["S", "S", "S"])

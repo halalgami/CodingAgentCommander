@@ -93,6 +93,7 @@ test("palette fuzzy-filters and opens settings drawer on Enter", async ({ page }
 test("font size pref persists and hotkey bumps it", async ({ page }) => {
   await page.goto("/?nointro");
   await page.getByTestId("open-settings").click();
+  await page.getByTestId("settings-tab-terminal").click();
   await page.getByTestId("font-size").fill("16");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Meta+Equal");
@@ -117,6 +118,7 @@ test("sidebar divider drag persists width", async ({ page }) => {
 test("rc auto toggle persists", async ({ page }) => {
   await page.goto("/?nointro");
   await page.getByTestId("open-settings").click();
+  await page.getByTestId("settings-tab-sessions").click();
   await page.getByTestId("rc-auto-toggle").check();
   await page.reload();
   await page.goto("/?nointro");

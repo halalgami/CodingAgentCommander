@@ -8,7 +8,7 @@ import plan, commands, run as runner
 
 
 def _list_frames(src):
-    return sorted(glob.glob(os.path.join(glob.escape(src), "*.png")))
+    return sorted(glob.glob(os.path.join(glob.escape(src), "*.png")), key=plan.natural_key)
 
 
 def _fit_frames(files, dst_dir, w, h):
@@ -37,7 +37,9 @@ def main(argv):
     ap.add_argument("--fps", type=int, default=12)
     ap.add_argument("--max-frames", type=int, default=24)
     ap.add_argument("--quality", type=int, default=80)
-    ap.add_argument("--pingpong", dest="pingpong", action="store_true", default=True)
+    # Off by default: a real clip played backwards reads as rewinding. Use it
+    # for symmetric motion (a breath, a sway) that has no seam of its own.
+    ap.add_argument("--pingpong", dest="pingpong", action="store_true", default=False)
     ap.add_argument("--no-pingpong", dest="pingpong", action="store_false")
     ap.add_argument("--poster", dest="poster", action="store_true", default=True)
     ap.add_argument("--no-poster", dest="poster", action="store_false")
@@ -92,7 +94,7 @@ def main(argv):
             if plan.is_upscale(sw, sh, w, h):
                 print(f"note: input is {sw}x{sh}, upscaling to {w}x{h} — expect softness")
         except (ValueError, OSError):
-            shutil.rmtree(d, ignore_errors=True)
+            pass  # no size, no note; the fit step below still runs
 
         # 2) cap first so dropped frames are never matted or fitted
         capped_raw, dropped = plan.cap_frames(raw, a.max_frames)
@@ -111,7 +113,8 @@ def main(argv):
 
         # 5) encode + poster
         os.makedirs(os.path.dirname(out["webp"]), exist_ok=True)
-        runner.run(commands.img2webp_cmd(order, out["webp"], a.fps, a.quality, 0))
+        fps = plan.effective_fps(a.fps, len(raw), len(capped_raw))
+        runner.run(commands.img2webp_cmd(order, out["webp"], fps, a.quality, 0))
         if a.poster:
             shutil.copy(capped[0], out["poster"])
 

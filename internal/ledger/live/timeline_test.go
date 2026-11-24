@@ -117,7 +117,7 @@ func TestStaleAgentLanesArePruned(t *testing.T) {
 // Owner, 2026-10-14: a long path in a tool label was clipped from the end, so
 // the file name never reached the comms log. Absolute paths keep their tail.
 func TestLabelKeepsTheEndOfAbsolutePaths(t *testing.T) {
-	e := parse.Event{Kind: parse.ToolUse, ToolName: "Bash", Target: "cat /Users/halalgami/Documents/AlgamProjects/AlAjeerOS/internal/feedback/feedback_never_pipe_a_gate.md | head"}
+	e := parse.Event{Kind: parse.ToolUse, ToolName: "Bash", Target: "cat /Users/me/code/project/internal/feedback/feedback_never_pipe_a_gate.md | head"}
 	if got, want := labelOf(e), "Bash cat …/feedback/feedback_never_pipe_a_gate.md | head"; got != want {
 		t.Fatalf("labelOf = %q, want %q", got, want)
 	}

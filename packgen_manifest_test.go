@@ -117,7 +117,7 @@ func TestGeneratedPackLoadsWithNoWarnings(t *testing.T) {
 		packGenArt{Slot: "done", When: "century", Mood: "happy", Image: testPNG(t, 24, 40, 210, false)},
 	)
 
-	if _, err := writePackManifest(dir, "Acceptance Pack", arts); err != nil {
+	if _, err := writePackManifest(dir, "Acceptance Pack", arts, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -164,7 +164,7 @@ func TestGeneratedPackLoadsWithNoWarnings(t *testing.T) {
 func TestManifestEmitsOnlyKeysTheLoaderKnows(t *testing.T) {
 	dir := stagingDir(t)
 	arts := []packGenArt{{Slot: "idle", Image: testPNG(t, 8, 8, 1, false)}}
-	if _, err := writePackManifest(dir, "x", arts); err != nil {
+	if _, err := writePackManifest(dir, "x", arts, nil); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
@@ -218,7 +218,7 @@ func TestIdenticalImagesShareOneFileAndBothSurvive(t *testing.T) {
 		{Slot: "working", Image: testPNG(t, 16, 16, 99, false)},
 	}
 
-	written, err := writePackManifest(dir, "dedup", arts)
+	written, err := writePackManifest(dir, "dedup", arts, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestCanvasAndAlphaComeFromTheGeneratedArt(t *testing.T) {
 	t.Run("opaque", func(t *testing.T) {
 		dir := stagingDir(t)
 		arts := []packGenArt{{Slot: "idle", Image: testPNG(t, 37, 61, 5, false)}}
-		if _, err := writePackManifest(dir, "x", arts); err != nil {
+		if _, err := writePackManifest(dir, "x", arts, nil); err != nil {
 			t.Fatal(err)
 		}
 		p, _ := loadPack(dir)
@@ -264,7 +264,7 @@ func TestCanvasAndAlphaComeFromTheGeneratedArt(t *testing.T) {
 	t.Run("transparent", func(t *testing.T) {
 		dir := stagingDir(t)
 		arts := []packGenArt{{Slot: "idle", Image: testPNG(t, 20, 20, 5, true)}}
-		if _, err := writePackManifest(dir, "x", arts); err != nil {
+		if _, err := writePackManifest(dir, "x", arts, nil); err != nil {
 			t.Fatal(err)
 		}
 		p, _ := loadPack(dir)
@@ -282,7 +282,7 @@ func TestCanvasAndAlphaComeFromTheGeneratedArt(t *testing.T) {
 			{Slot: "idle", Image: testPNG(t, 24, 40, 5, false)},
 			{Slot: "done", Image: testPNG(t, 48, 20, 6, true)},
 		}
-		if _, err := writePackManifest(dir, "x", arts); err != nil {
+		if _, err := writePackManifest(dir, "x", arts, nil); err != nil {
 			t.Fatal(err)
 		}
 		p, _ := loadPack(dir)
@@ -304,7 +304,7 @@ func TestExtensionComesFromSniffingNotTheDeclaredMIME(t *testing.T) {
 		{Slot: "idle", Image: testJPEG(t, 16, 16, 50), MIME: "image/png"},
 		{Slot: "done", Image: testPNG(t, 16, 16, 51, false), MIME: "image/jpeg"},
 	}
-	if _, err := writePackManifest(dir, "x", arts); err != nil {
+	if _, err := writePackManifest(dir, "x", arts, nil); err != nil {
 		t.Fatal(err)
 	}
 	p, _ := loadPack(dir)
@@ -374,7 +374,7 @@ func TestProvenanceSurvivesTheRoundTrip(t *testing.T) {
 		Prompt: "a very specific prompt", Model: "fal-ai/nano-banana-2/edit",
 		Seed: 987654321, GeneratedAt: when,
 	}}
-	if _, err := writePackManifest(dir, "x", arts); err != nil {
+	if _, err := writePackManifest(dir, "x", arts, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -401,7 +401,7 @@ func TestProvenanceSurvivesTheRoundTrip(t *testing.T) {
 
 	// Absent provenance must not become empty strings that look like data.
 	dir2 := stagingDir(t)
-	if _, err := writePackManifest(dir2, "y", []packGenArt{{Slot: "idle", Image: testPNG(t, 8, 8, 4, false)}}); err != nil {
+	if _, err := writePackManifest(dir2, "y", []packGenArt{{Slot: "idle", Image: testPNG(t, 8, 8, 4, false)}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	p2, _ := loadPack(dir2)
@@ -421,7 +421,7 @@ func TestFileNamesAreReadableAndUnique(t *testing.T) {
 		{Slot: "bored", When: "lateNight", Image: testPNG(t, 8, 8, 2, false)},
 		{Slot: "done", When: "century", Mood: "happy", Image: testPNG(t, 8, 8, 3, false)},
 	}
-	if _, err := writePackManifest(dir, "x", arts); err != nil {
+	if _, err := writePackManifest(dir, "x", arts, nil); err != nil {
 		t.Fatal(err)
 	}
 	p, _ := loadPack(dir)
@@ -447,7 +447,7 @@ func TestSameNameDifferentBytesKeepsBothImages(t *testing.T) {
 		{Slot: "idle", Image: testPNG(t, 8, 8, 1, false)},
 		{Slot: "idle", Image: testPNG(t, 8, 8, 2, false)},
 	}
-	written, err := writePackManifest(dir, "x", arts)
+	written, err := writePackManifest(dir, "x", arts, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +472,7 @@ func TestManifestOmitsEmptyFields(t *testing.T) {
 	dir := stagingDir(t)
 	if _, err := writePackManifest(dir, "x", []packGenArt{
 		{Slot: "idle", Image: testPNG(t, 8, 8, 1, false)},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
@@ -520,13 +520,13 @@ func TestPackGenSortArtsPutsIdleFirstAndBaseBeforeVariants(t *testing.T) {
 
 func TestWritePackManifestRefusals(t *testing.T) {
 	t.Run("no art", func(t *testing.T) {
-		if _, err := writePackManifest(stagingDir(t), "x", nil); err == nil {
+		if _, err := writePackManifest(stagingDir(t), "x", nil, nil); err == nil {
 			t.Fatal("want an error")
 		}
 	})
 	t.Run("missing staging folder", func(t *testing.T) {
 		dir := filepath.Join(stagingDir(t), "nope")
-		_, err := writePackManifest(dir, "x", []packGenArt{{Slot: "idle", Image: testPNG(t, 8, 8, 1, false)}})
+		_, err := writePackManifest(dir, "x", []packGenArt{{Slot: "idle", Image: testPNG(t, 8, 8, 1, false)}}, nil)
 		if err == nil || !strings.Contains(err.Error(), "does not exist") {
 			t.Fatalf("got %v", err)
 		}
@@ -534,7 +534,7 @@ func TestWritePackManifestRefusals(t *testing.T) {
 	t.Run("unknown slot", func(t *testing.T) {
 		_, err := writePackManifest(stagingDir(t), "x", []packGenArt{
 			{Slot: "dancing", Image: testPNG(t, 8, 8, 1, false)},
-		})
+		}, nil)
 		if err == nil || !strings.Contains(err.Error(), "unknown slot") {
 			t.Fatalf("got %v", err)
 		}
@@ -543,7 +543,7 @@ func TestWritePackManifestRefusals(t *testing.T) {
 		_, err := writePackManifest(stagingDir(t), "x", []packGenArt{
 			{Slot: "idle", Image: testPNG(t, 8, 8, 1, false)},
 			{Slot: "done", Image: []byte("not an image")},
-		})
+		}, nil)
 		if err == nil || !strings.Contains(err.Error(), `slot "done"`) {
 			t.Fatalf("got %v", err)
 		}
@@ -553,7 +553,7 @@ func TestWritePackManifestRefusals(t *testing.T) {
 		dir := stagingDir(t)
 		if _, err := writePackManifest(dir, "   ", []packGenArt{
 			{Slot: "idle", Image: testPNG(t, 8, 8, 1, false)},
-		}); err != nil {
+		}, nil); err != nil {
 			t.Fatal(err)
 		}
 		p, _ := loadPack(dir)

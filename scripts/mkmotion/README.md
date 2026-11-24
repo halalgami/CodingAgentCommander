@@ -21,7 +21,7 @@ add `"motion": "<name>.webp"`.
 
 ## Flags
 `--canvas WxH` (default 832x1216) · `--fps` (12) · `--max-frames` (24) ·
-`--quality` (80) · `--pingpong/--no-pingpong` · `--poster/--no-poster` ·
+`--quality` (80) · `--pingpong/--no-pingpong` (off) · `--poster/--no-poster` ·
 `--matte` · `--force` · `--work-dir`
 
 ## Notes

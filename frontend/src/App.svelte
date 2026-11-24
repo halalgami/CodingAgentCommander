@@ -7,10 +7,13 @@
   import { TitleBarDoubleClick, TakeStartupErrors } from "../wailsjs/go/main/App.js";
   import { onTitlebarDblClick } from "./lib/titlebar.js";
   import { gaveUpText } from "./lib/autocont.js";
-  import { app, loadAll, refresh, markFinished, reloadModels, toast } from "./lib/stores.svelte.js";
+  import { app, loadAll, refresh, markFinished, reloadModels, toast, openSettings } from "./lib/stores.svelte.js";
   import Sidebar from "./lib/components/Sidebar.svelte";
   import SidebarCompanion from "./lib/companion/SidebarCompanion.svelte";
   import PackGenPanel from "./lib/companion/PackGenPanel.svelte";
+  import PackDeleteConfirm from "./lib/companion/PackDeleteConfirm.svelte";
+  import LoopEditor from "./lib/companion/LoopEditor.svelte";
+  import { loops } from "./lib/companion/loops.svelte.js";
   import { initPackGen, gen } from "./lib/companion/packgen.svelte.js";
   import Dashboard from "./lib/dashboard/Dashboard.svelte";
   import DashNav from "./lib/dashboard/DashNav.svelte";
@@ -34,6 +37,7 @@
   import DocsDrawer from "./lib/components/DocsDrawer.svelte";
   import { openDoc, openDocsList } from "./lib/docview.svelte.js";
   import LaunchConfirmModal from "./lib/components/LaunchConfirmModal.svelte";
+  import ChatLogView from "./lib/components/ChatLogView.svelte";
   import AboutModal from "./lib/components/AboutModal.svelte";
   import LitellmRuntimeModal from "./lib/components/LitellmRuntimeModal.svelte";
   import DependenciesModal from "./lib/components/DependenciesModal.svelte";
@@ -42,7 +46,7 @@
   import BootIntro, { bootOnFirstRun } from "./lib/components/BootIntro.svelte";
   import { initTheme, xtermTheme } from "./lib/theme/theme.svelte.js";
   import { initPrefs, prefs, setPref } from "./lib/prefs.svelte.js";
-  import { openPaneCount } from "./lib/termbus.js";
+  import { openPaneCount, noteOutput, noteInput } from "./lib/termbus.js";
 
   // Guarded: window.runtime doesn't exist in a plain browser (Playwright);
   // without this the mount aborts (the B1 blank-window bug).
@@ -72,16 +76,18 @@
     initMotion();
     window.__prefs = prefs; // exposed so the built-preview smoke can toggle prefs
     window.__app = app;     // ditto: the smokes seed sessions/config with no bindings
+    window.__openSettings = openSettings;
     // Leak-assertion seam: openPaneCount() is termbus's own proof that every
     // openPane() got its matching close(). Terminal.svelte lives inside
     // {#key app.sessionKey}, so it is destroyed and recreated on every session
     // switch — this is the only way a Playwright spec can see that teardown
     // actually ran across real mount/destroy cycles, not just in termbus's
     // own unit test.
-    window.__termbus = { openPaneCount };
+    window.__termbus = { openPaneCount, noteOutput, noteInput };
     // Same seam as __app: the wizard's state is Go-fed at runtime, so a
     // Playwright spec has no other way to drive its phases.
     window.__packgen = gen;
+    window.__loops = loops; // same seam: the loop editor's session is Go-fed
     // Same seam again: a dynamic import() of a .svelte.js module does not
     // resolve against the vite preview build (the module is bundled), so a
     // Playwright spec opens a document through this instead.
@@ -122,7 +128,7 @@
       <button data-testid="open-models" onclick={() => (app.drawer = "models")}>Models</button>
       <button data-testid="open-usage" onclick={() => (app.drawer = "usage")}>Usage</button>
       <button data-testid="open-rooms" aria-haspopup="dialog" aria-expanded={rooms.switcher} onclick={() => (rooms.switcher = !rooms.switcher)}>Rooms{#if roomsUnread()}<span class="rbadge" data-testid="rooms-badge">{roomsUnread()}</span>{/if}{#if roomsQueued()}<span class="rqueued" data-testid="rooms-queued-dot" title="Something you sent is only on this machine">●</span>{/if}</button>
-      <button data-testid="open-settings" onclick={() => (app.drawer = "settings")}>Settings</button>
+      <button data-testid="open-settings" onclick={() => openSettings()}>Settings</button>
     </nav>
   </header>
   <div class="content">
@@ -195,10 +201,13 @@
   {#if app.drawer === "docs"}<DocsDrawer />{/if}
   <CommandPalette />
   <LaunchConfirmModal />
+  <ChatLogView />
   <AboutModal />
   <LitellmRuntimeModal />
   <DependenciesModal />
   <PackGenPanel />
+  <PackDeleteConfirm />
+  {#if loops.editor}<LoopEditor />{/if}
   <Hotkeys />
   <Toast />
   <BootIntro />

@@ -131,6 +131,7 @@ test("Export days CSV calls ExportStats(days, csv, from, to)", async ({ page }) 
 test("Settings: saving a $200 Anthropic plan persists it and reloads the tiles", async ({ page }) => {
   await open(page);
   await page.getByTestId("open-settings").click();
+  await page.getByTestId("settings-tab-sessions").click();
   const s = page.getByTestId("ast-settings");
   await expect(s).toContainText("2026-10-06");
   await s.getByTestId("ast-plan-anthropic-name").fill("Max");
@@ -157,6 +158,7 @@ test("$ mode: an unpriced model reads 'tokens unpriced', never ≈ $0.00", async
 test("Settings: an override with no in/out rate is not saved as $0", async ({ page }) => {
   await open(page);
   await page.getByTestId("open-settings").click();
+  await page.getByTestId("settings-tab-sessions").click();
   const s = page.getByTestId("ast-settings");
   await s.getByTestId("ast-rate-model").fill("glm-5.3");
   await s.getByTestId("ast-settings-save").click();

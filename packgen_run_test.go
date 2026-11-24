@@ -788,7 +788,7 @@ func TestLoadingTheLivePackDoesNotDropStagedPreviews(t *testing.T) {
 	}
 	if _, err := writePackManifest(other, "Other", []packGenArt{
 		{Slot: "idle", Image: testPNG(t, 12, 12, 3, false)},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.app.setCompanionPack(other); err != nil {

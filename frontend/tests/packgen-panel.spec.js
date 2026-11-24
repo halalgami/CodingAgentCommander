@@ -509,6 +509,25 @@ test("delete asks first, and cancelling changes nothing", async ({ page }) => {
   expect(await page.evaluate(() => window.__deleted)).toEqual([]);
 });
 
+// Loops and their source clips live inside the pack folder, so deleting the
+// pack deletes them too; the confirmation has to say so.
+test("the delete confirmation counts the pack's motion loops", async ({ page }) => {
+  await openBrowse(page, SAVED);
+  await page.evaluate((lib) => {
+    window.__packgen.library = lib.map((p) => (p.folder === "another" ? { ...p, loops: 2 } : p));
+  }, LIBRARY);
+  await page.getByTestId("packgen-del-another").click();
+  await expect(page.getByTestId("packgen-delete-confirm"))
+    .toContainText("It has 2 motion loops and their source clips, which will also be deleted.");
+});
+
+test("a pack without loops does not mention them", async ({ page }) => {
+  await openBrowse(page, SAVED);
+  await page.evaluate((lib) => { window.__packgen.library = lib; }, LIBRARY);
+  await page.getByTestId("packgen-del-another").click();
+  await expect(page.getByTestId("packgen-delete-confirm")).not.toContainText("motion loop");
+});
+
 test("confirming deletes exactly the pack that was named", async ({ page }) => {
   await openBrowse(page, SAVED);
   await page.evaluate((lib) => {

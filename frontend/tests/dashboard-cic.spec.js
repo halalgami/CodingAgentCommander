@@ -142,7 +142,7 @@ test("crowded wedge: 16 projects, 6 sessions in one narrow wedge — no label ov
 // Owner, 2026-10-14: comms scrolled sideways (long paths) and stopped short of the panel bottom.
 test("comms fill their section: no sideways scroll, full height, full text on hover", async ({ page }) => {
   const now = Date.now();
-  const long = "/Users/halalgami/Documents/AlgamProjects/SomeVeryLongProjectName/internal/a/b/c/d/e/file_with_a_long_name.go";
+  const long = "/Users/me/code/SomeVeryLongProjectName/internal/a/b/c/d/e/file_with_a_long_name.go";
   const timeline = { s1: Array.from({ length: 40 }, (_, i) => ({ session: "s1", at: now - i * 5000, kind: i % 2 ? "edit" : "shell", label: i % 3 ? long : "npm test" })) };
   await openCic(page, { ...two(["tool"]), timeline });
   const list = page.getByTestId("cic-comms");

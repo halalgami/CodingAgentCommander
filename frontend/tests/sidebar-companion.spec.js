@@ -117,6 +117,54 @@ test.describe("with motion allowed", () => {
     const art = page.getByTestId("companion-art");
     await expect(art).toHaveAttribute("src", "/media/pack/fx-idle-motion");
   });
+
+  // §7.1: Claude's spinner streams output almost constantly, so swapping to the
+  // poster on output would mean motion almost never shows while working.
+  test("motion keeps playing while the selected session streams output", async ({ page }) => {
+    await mountPanel(page, { pack: MOTION_PACK, sessions: [sess("w1")], selected: "w1" });
+    const art = page.getByTestId("companion-art");
+    await expect(art).toHaveAttribute("src", "/media/pack/fx-idle-motion");
+    const seen = await page.evaluate(async () => {
+      const el = document.querySelector('[data-testid="companion-art"]');
+      const srcs = new Set();
+      for (let i = 0; i < 15; i++) {
+        window.__termbus.noteOutput("w1");
+        await new Promise((r) => setTimeout(r, 200));
+        srcs.add(el.getAttribute("src"));
+      }
+      return [...srcs];
+    });
+    expect(seen).toEqual(["/media/pack/fx-idle-motion"]);
+  });
+
+  test("a keystroke does not swap motion for the poster", async ({ page }) => {
+    await mountPanel(page, { pack: MOTION_PACK });
+    const art = page.getByTestId("companion-art");
+    await expect(art).toHaveAttribute("src", "/media/pack/fx-idle-motion");
+    // noteInput is what Terminal.svelte calls on every keystroke into a pane.
+    const seen = await page.evaluate(async () => {
+      const el = document.querySelector('[data-testid="companion-art"]');
+      window.__termbus.noteInput();
+      const srcs = new Set();
+      for (let i = 0; i < 6; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        srcs.add(el.getAttribute("src"));
+      }
+      return [...srcs];
+    });
+    expect(seen).toEqual(["/media/pack/fx-idle-motion"]);
+  });
+
+  test("a hidden window shows the poster", async ({ page }) => {
+    await mountPanel(page, { pack: MOTION_PACK });
+    const art = page.getByTestId("companion-art");
+    await expect(art).toHaveAttribute("src", "/media/pack/fx-idle-motion");
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(art).toHaveAttribute("src", "/media/pack/fx-idle");
+  });
 });
 
 test("reduced motion falls back to the still poster", async ({ page }) => {
@@ -290,17 +338,19 @@ test("ACCEPTANCE: the list still scrolls to its last item with the companion pre
 // it. What stays here — panel and off — passes in both trees, and the
 // `companion-size` toHaveCount(0) under kind=panel still guards mutual
 // exclusion from the panel side in the public build.
-test("the settings kind radios switch which control group is shown", async ({ page }) => {
+test("the settings kind dropdown switches which control group is shown", async ({ page }) => {
   await page.goto("/?nointro");
   await page.getByTestId("open-settings").click();
+  await page.getByTestId("settings-tab-companion").click();
   await expect(page.getByTestId("drawer-settings")).toBeVisible();
-  await expect(page.getByTestId("companion-kind-off")).toBeChecked();
+  await expect(page.getByTestId("companion-kind-select")).toContainText("Off");
 
   await page.evaluate(() => { window.__app.companionCfg.kind = "panel"; });
   await expect(page.getByTestId("companion-pick-pack")).toBeVisible();
   await expect(page.getByTestId("companion-clear-pack")).toBeVisible();
   await expect(page.getByTestId("companion-size")).toHaveCount(0);
 
+  await page.getByTestId("settings-tab-look").click();
   await expect(page.getByTestId("ambient-motion-toggle")).toBeChecked();
   await expect(page.getByTestId("scanlines-toggle")).not.toBeChecked();
 });
@@ -312,6 +362,7 @@ test("pack warnings from Go render in the settings drawer", async ({ page }) => 
     window.__app.companionWarnings = ["idle/a: file missing", "canvas is required"];
   });
   await page.getByTestId("open-settings").click();
+  await page.getByTestId("settings-tab-companion").click();
   const list = page.getByTestId("companion-warnings");
   await expect(list).toBeVisible();
   await expect(list.locator("li")).toHaveCount(2);
@@ -669,4 +720,75 @@ test("a portrait pack scales with the band", async ({ page }) => {
     .toBeGreaterThan(small.painted.h + 50);
   expect(big.painted.w).toBeLessThanOrEqual(big.frame.w + 1);
   expect(big.painted.h).toBeLessThanOrEqual(big.frame.h + 1);
+});
+
+// ---------------------------------------------------------------------------
+// State loops (spec 2026-11-21). A fresh page starts in `bored` (no keystrokes
+// yet). Go gives a loops-only slot one variant whose id is the poster's, so
+// the fixture does the same for `bored`.
+const LOOP_PACK = {
+  schema: 1, name: "loops", author: "t", license: "t",
+  canvas: { w: 832, h: 1216, scale: 2, anchor: "top-center" },
+  alpha: false,
+  slots: {
+    idle: [{ id: "fx-idle", file: "idle.png", weight: 1 }],
+    bored: [{ id: "lb-p", file: "loop-bored.png", weight: 1 }],
+    error: [{ id: "fx-error", file: "error.png", weight: 1 }],
+  },
+  loops: {
+    blend: "oval",
+    slots: {
+      bored: { motion: "loop-bored.webp", poster: "loop-bored.png", motionId: "lb-m", posterId: "lb-p" },
+      error: { motion: "loop-error.webp", poster: "loop-error.png", motionId: "le-m", posterId: "le-p" },
+    },
+  },
+  warnings: [],
+};
+
+test.describe("state loops", () => {
+  test.use({ contextOptions: { reducedMotion: "no-preference" } });
+
+  test("the state's loop plays with the oval edge blend", async ({ page }) => {
+    await mountPanel(page, { pack: LOOP_PACK, sessions: [sess("w1")], selected: "w1" });
+    const art = page.getByTestId("companion-art");
+    await expect(page.getByTestId("sidebar-companion")).toHaveAttribute("data-slot", "bored");
+    await expect(art).toHaveAttribute("src", "/media/pack/lb-m");
+    const mask = await art.evaluate((el) => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage);
+    expect(mask).toContain("radial-gradient");
+  });
+
+  test("blend none draws no mask", async ({ page }) => {
+    const pack = { ...LOOP_PACK, loops: { ...LOOP_PACK.loops, blend: "none" } };
+    await mountPanel(page, { pack, sessions: [sess("w1")], selected: "w1" });
+    const art = page.getByTestId("companion-art");
+    await expect(art).toHaveAttribute("src", "/media/pack/lb-m");
+    const mask = await art.evaluate((el) => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage);
+    expect(mask).toBe("none");
+  });
+
+  test("on a state change the old loop stays until the fade-out ends", async ({ page }) => {
+    await mountPanel(page, { pack: LOOP_PACK, sessions: [sess("w1")], selected: "w1" });
+    const art = page.getByTestId("companion-art");
+    await expect(art).toHaveAttribute("src", "/media/pack/lb-m");
+    await page.evaluate(() => {
+      window.__pairs = [];
+      const el = document.querySelector("[data-testid='companion-art']");
+      new MutationObserver(() => window.__pairs.push([el.getAttribute("src"), el.style.opacity]))
+        .observe(el, { attributes: true, attributeFilter: ["style", "src"] });
+      const st = window.__app.companionState;
+      window.__app.companionState = { ...st, sessions: st.sessions.map((s) => ({ ...s, errorMs: Date.now() })) };
+    });
+    await expect(art).toHaveAttribute("src", "/media/pack/le-m");
+    const pairs = await page.evaluate(() => window.__pairs);
+    // The new loop must never appear at full opacity before the old one faded out.
+    const firstNew = pairs.findIndex(([src]) => src === "/media/pack/le-m");
+    const fadedBefore = pairs.slice(0, firstNew).some(([src, op]) => src === "/media/pack/lb-m" && op === "0");
+    expect(fadedBefore).toBe(true);
+  });
+});
+
+test("reduced motion shows the state loop's poster", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await mountPanel(page, { pack: LOOP_PACK, sessions: [sess("w1")], selected: "w1" });
+  await expect(page.getByTestId("companion-art")).toHaveAttribute("src", "/media/pack/lb-p");
 });

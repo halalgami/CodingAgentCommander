@@ -757,6 +757,28 @@ export namespace main {
 	        this.buildDate = source["buildDate"];
 	    }
 	}
+	export class ClipInfo {
+	    w: number;
+	    h: number;
+	    srcFps: number;
+	    fps: number;
+	    frames: number;
+	    seconds: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ClipInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.w = source["w"];
+	        this.h = source["h"];
+	        this.srcFps = source["srcFps"];
+	        this.fps = source["fps"];
+	        this.frames = source["frames"];
+	        this.seconds = source["seconds"];
+	    }
+	}
 	export class CommanderView {
 	    level: number;
 	    xp: number;
@@ -1146,6 +1168,169 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class SeamScore {
+	    global: number;
+	    block: number;
+	    motion: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new SeamScore(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.global = source["global"];
+	        this.block = source["block"];
+	        this.motion = source["motion"];
+	    }
+	}
+	export class LoopCandidate {
+	    in: number;
+	    out: number;
+	    inS: number;
+	    outS: number;
+	    score: SeamScore;
+	    rating: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LoopCandidate(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.in = source["in"];
+	        this.out = source["out"];
+	        this.inS = source["inS"];
+	        this.outS = source["outS"];
+	        this.score = this.convertValues(source["score"], SeamScore);
+	        this.rating = source["rating"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class LoopSettings {
+	    in: number;
+	    out: number;
+	    crossfade: number;
+	    pingPong: boolean;
+	    zoom: number;
+	    posX: number;
+	    posY: number;
+	    speed: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new LoopSettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.in = source["in"];
+	        this.out = source["out"];
+	        this.crossfade = source["crossfade"];
+	        this.pingPong = source["pingPong"];
+	        this.zoom = source["zoom"];
+	        this.posX = source["posX"];
+	        this.posY = source["posY"];
+	        this.speed = source["speed"];
+	    }
+	}
+	export class LoopClip {
+	    info: ClipInfo;
+	    candidates: LoopCandidate[];
+	    filmstrip: string[];
+	    settings: LoopSettings;
+	    slot: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LoopClip(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.info = this.convertValues(source["info"], ClipInfo);
+	        this.candidates = this.convertValues(source["candidates"], LoopCandidate);
+	        this.filmstrip = source["filmstrip"];
+	        this.settings = this.convertValues(source["settings"], LoopSettings);
+	        this.slot = source["slot"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class LoopPreview {
+	    id: string;
+	    bytes: number;
+	    frames: number;
+	    w: number;
+	    h: number;
+	    fps: number;
+	    seconds: number;
+	    overBudget: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new LoopPreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.bytes = source["bytes"];
+	        this.frames = source["frames"];
+	        this.w = source["w"];
+	        this.h = source["h"];
+	        this.fps = source["fps"];
+	        this.seconds = source["seconds"];
+	        this.overBudget = source["overBudget"];
+	    }
+	}
+	
+	export class LoopToolsInfo {
+	    ok: boolean;
+	    missing: string[];
+	    hint: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LoopToolsInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ok = source["ok"];
+	        this.missing = source["missing"];
+	        this.hint = source["hint"];
+	    }
+	}
 	export class ModelDetail {
 	    id: string;
 	    label: string;
@@ -1244,6 +1429,62 @@ export namespace main {
 	        this.upstream = source["upstream"];
 	    }
 	}
+	export class PackLoop {
+	    motion: string;
+	    poster: string;
+	    motionId: string;
+	    posterId: string;
+	    seconds: number;
+	    seam: string;
+	    hasSource: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new PackLoop(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.motion = source["motion"];
+	        this.poster = source["poster"];
+	        this.motionId = source["motionId"];
+	        this.posterId = source["posterId"];
+	        this.seconds = source["seconds"];
+	        this.seam = source["seam"];
+	        this.hasSource = source["hasSource"];
+	    }
+	}
+	export class PackLoops {
+	    blend: string;
+	    slots: Record<string, PackLoop>;
+	
+	    static createFrom(source: any = {}) {
+	        return new PackLoops(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.blend = source["blend"];
+	        this.slots = this.convertValues(source["slots"], PackLoop, true);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class PackCanvas {
 	    w: number;
 	    h: number;
@@ -1270,6 +1511,7 @@ export namespace main {
 	    canvas: PackCanvas;
 	    alpha: boolean;
 	    slots: Record<string, Array<PackVariant>>;
+	    loops?: PackLoops;
 	    warnings: string[];
 	
 	    static createFrom(source: any = {}) {
@@ -1285,6 +1527,7 @@ export namespace main {
 	        this.canvas = this.convertValues(source["canvas"], PackCanvas);
 	        this.alpha = source["alpha"];
 	        this.slots = this.convertValues(source["slots"], Array<PackVariant>, true);
+	        this.loops = this.convertValues(source["loops"], PackLoops);
 	        this.warnings = source["warnings"];
 	    }
 	
@@ -1654,6 +1897,8 @@ export namespace main {
 	        this.text = source["text"];
 	    }
 	}
+	
+	
 	export class PackSummary {
 	    name: string;
 	    path: string;
@@ -1663,6 +1908,8 @@ export namespace main {
 	    hasBase: boolean;
 	    active: boolean;
 	    warnings: number;
+	    loops: number;
+	    motion: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new PackSummary(source);
@@ -1678,6 +1925,8 @@ export namespace main {
 	        this.hasBase = source["hasBase"];
 	        this.active = source["active"];
 	        this.warnings = source["warnings"];
+	        this.loops = source["loops"];
+	        this.motion = source["motion"];
 	    }
 	}
 	export class PackVariant {
@@ -1694,6 +1943,7 @@ export namespace main {
 	    meta: Record<string, string>;
 	    motion: string;
 	    motionId: string;
+	    standIn?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new PackVariant(source);
@@ -1714,6 +1964,7 @@ export namespace main {
 	        this.meta = source["meta"];
 	        this.motion = source["motion"];
 	        this.motionId = source["motionId"];
+	        this.standIn = source["standIn"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2234,6 +2485,7 @@ export namespace main {
 	        this.mentions = source["mentions"];
 	    }
 	}
+	
 	export class SessionInfo {
 	    windowID: string;
 	    name: string;
@@ -3645,6 +3897,49 @@ export namespace store {
 	        this.id = source["id"];
 	        this.at = source["at"];
 	        this.sessionID = source["sessionID"];
+	    }
+	}
+
+}
+
+export namespace transcripts {
+	
+	export class ChatInfo {
+	    id: string;
+	    title: string;
+	    firstPrompt: string;
+	    updated: string;
+	    messages: number;
+	    running: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ChatInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.firstPrompt = source["firstPrompt"];
+	        this.updated = source["updated"];
+	        this.messages = source["messages"];
+	        this.running = source["running"];
+	    }
+	}
+	export class ChatMsg {
+	    role: string;
+	    text: string;
+	    time: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ChatMsg(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.role = source["role"];
+	        this.text = source["text"];
+	        this.time = source["time"];
 	    }
 	}
 

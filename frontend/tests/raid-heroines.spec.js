@@ -50,6 +50,7 @@ async function openSettings(page, pack) {
   await page.route("**/media/raid/**", (r) => r.fulfill({ contentType: "image/png", body: PNG }));
   await page.goto("/?nointro");
   await page.getByTestId("open-settings").click();
+  await page.getByTestId("settings-tab-raid").click();
   await expect(page.getByTestId("raid-heroines")).toBeVisible();
 }
 const EMPTY = { dir: "", name: "", files: {}, heroines: {}, warnings: [] };

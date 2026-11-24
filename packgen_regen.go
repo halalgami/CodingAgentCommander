@@ -69,6 +69,11 @@ func loadPackGenArts(dir string) ([]packGenArt, error) {
 	var out []packGenArt
 	for slot, variants := range p.Slots {
 		for _, v := range variants {
+			// A state loop's stand-in is the loop's poster, owned by the
+			// loops block; writing it back would make it a permanent still.
+			if v.StandIn {
+				continue
+			}
 			path, ok := ids[v.ID]
 			if !ok {
 				continue
@@ -91,6 +96,16 @@ func loadPackGenArts(dir string) ([]packGenArt, error) {
 				FocusX: nonDefaultFocus(v.FocusX, 0.5),
 				FocusY: nonDefaultFocus(v.FocusY, 0),
 			})
+			if v.MotionID != "" {
+				if mpath, ok := ids[v.MotionID]; ok {
+					mraw, err := readFileLimited(mpath, packGenMaxMotionBytes)
+					if err != nil {
+						return nil, fmt.Errorf("reading %s: %w", v.Motion, err)
+					}
+					out[len(out)-1].Motion = mraw
+					out[len(out)-1].MotionExt = strings.ToLower(filepath.Ext(mpath))
+				}
+			}
 		}
 	}
 	packGenSortArts(out)
@@ -157,6 +172,37 @@ func copyPackTree(src, dst string) error {
 		}
 	}
 	return nil
+}
+
+// copyPackLoopsDir copies the regular files of src/_loops into dst/_loops.
+// Same rules as copyPackTree: one level, no symlinks. A pack without loops is
+// not an error.
+func copyPackLoopsDir(src, dst string) error {
+	from := filepath.Join(src, packLoopsDir)
+	fi, err := os.Lstat(from)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return nil
+	}
+	return copyPackTree(from, filepath.Join(dst, packLoopsDir))
+}
+
+// readManifestLoops returns the raw loops block of dir's manifest, or nil.
+func readManifestLoops(dir string) (json.RawMessage, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return nil, fmt.Errorf("reading the saved manifest: %w", err)
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return nil, fmt.Errorf("the saved manifest is not valid JSON: %w", err)
+	}
+	return doc["loops"], nil
 }
 
 // PackVariantInfo is one saved variant, as the browser shows it.
@@ -229,7 +275,7 @@ func (a *App) BrowseCompanionPack() (PackBrowse, error) {
 	}
 	for _, slot := range packGenSlotOrder {
 		for _, v := range p.Slots[slot] {
-			if _, ok := ids[v.ID]; !ok {
+			if _, ok := ids[v.ID]; !ok || v.StandIn {
 				continue
 			}
 			out.Variants = append(out.Variants, PackVariantInfo{
@@ -348,6 +394,12 @@ type PackSummary struct {
 	HasBase  bool   `json:"hasBase"`
 	Active   bool   `json:"active"`
 	Warnings int    `json:"warnings"`
+	// Loops counts the pack's state loops, so deleting it can say what goes.
+	Loops int `json:"loops"`
+	// Motion is the media id of one loop's animated webp (idle's if it has
+	// one, else the first state in packSlots order) so the library card can
+	// play it. Empty for a stills-only pack.
+	Motion string `json:"motion"`
 }
 
 // ListCompanionPacks enumerates every pack in the packs folder.
@@ -391,7 +443,20 @@ func (a *App) ListCompanionPacks() []PackSummary {
 			sum.Name = e.Name()
 		}
 		for _, vs := range p.Slots {
-			sum.Scenes += len(vs)
+			for _, v := range vs {
+				if !v.StandIn {
+					sum.Scenes++
+				}
+			}
+		}
+		if p.Loops != nil {
+			sum.Loops = len(p.Loops.Slots)
+			for _, slot := range packSlots {
+				if l, ok := p.Loops.Slots[slot]; ok {
+					sum.Motion = l.MotionID
+					break
+				}
+			}
 		}
 		if idle := p.Slots["idle"]; len(idle) > 0 {
 			sum.Thumb = idle[0].ID

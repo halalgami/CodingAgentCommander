@@ -8,16 +8,19 @@ if (!process.env.PW_SKIP_WEBKIT) {
   projects.push({ name: "webkit", testMatch: /attachments\.spec\.js/, use: { ...devices["Desktop Safari"] } });
 }
 
+// PW_PORT lets a run coexist with another project's preview server on 4173.
+const port = process.env.PW_PORT || "4173";
+
 export default defineConfig({
   testDir: "./tests",
   webServer: {
-    command: "npm run build && npx vite preview --port 4173 --strictPort",
-    url: "http://localhost:4173",
+    command: `npm run build && npx vite preview --port ${port} --strictPort`,
+    url: `http://localhost:${port}`,
     reuseExistingServer: false,
     timeout: 120000,
   },
   use: {
-    baseURL: "http://localhost:4173",
+    baseURL: `http://localhost:${port}`,
     contextOptions: { reducedMotion: "reduce" },
   },
   projects,

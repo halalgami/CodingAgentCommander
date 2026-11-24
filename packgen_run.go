@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -131,6 +133,9 @@ type packGenRun struct {
 	failure    string
 	saved      bool
 	regenerate bool
+	// loops is the live pack's manifest loops block, carried through every
+	// manifest rewrite of a regeneration (nil for a new pack).
+	loops json.RawMessage
 
 	// done closes when runPackGen returns. Without it, DiscardPackGen deleted
 	// the staging folder and released the run slot while the goroutine was
@@ -214,6 +219,7 @@ func (a *App) StartPackGen(req PackGenRequest) (PackGenState, error) {
 
 	var base []byte
 	var seeded []packGenArt
+	var seededLoops json.RawMessage
 	if req.Regenerate {
 		if !packGenIsDir(paths.Live) {
 			return PackGenState{}, fmt.Errorf("there is no saved pack called %q to regenerate", paths.Slug)
@@ -224,6 +230,9 @@ func (a *App) StartPackGen(req PackGenRequest) (PackGenState, error) {
 				"this pack has no stored base portrait, so a single scene cannot be regenerated from it")
 		}
 		if seeded, err = loadPackGenArts(paths.Live); err != nil {
+			return PackGenState{}, err
+		}
+		if seededLoops, err = readManifestLoops(paths.Live); err != nil {
 			return PackGenState{}, err
 		}
 	} else if base, err = readFileLimited(req.BasePath, packGenMaxBaseBytes); err != nil {
@@ -268,6 +277,7 @@ func (a *App) StartPackGen(req PackGenRequest) (PackGenState, error) {
 		// where "loads with zero warnings" has to hold.
 		arts:       seeded,
 		regenerate: req.Regenerate,
+		loops:      seededLoops,
 	}
 
 	// Claim the slot under the lock. Checking and then assigning would let two
@@ -320,6 +330,13 @@ func (a *App) runPackGen(
 		// very first image still promotes to something complete.
 		if err := copyPackTree(run.paths.Live, run.paths.Staging); err != nil {
 			run.finish(packGenFailed, fmt.Sprintf("could not copy the saved pack: %v", err))
+			a.emitPackGen(run)
+			return
+		}
+		// copyPackTree is flat; the loop sources live one level down and
+		// promotion deletes the old folder, so they must be carried too.
+		if err := copyPackLoopsDir(run.paths.Live, run.paths.Staging); err != nil {
+			run.finish(packGenFailed, fmt.Sprintf("could not copy the pack's loop clips: %v", err))
 			a.emitPackGen(run)
 			return
 		}
@@ -451,10 +468,11 @@ func (a *App) flushPackGen(run *packGenRun) error {
 	arts := make([]packGenArt, len(run.arts))
 	copy(arts, run.arts)
 	name := run.name
+	loops := run.loops
 	run.mu.Unlock()
 
 	packGenSortArts(arts)
-	if _, err := writePackManifest(run.paths.Staging, name, arts); err != nil {
+	if _, err := writePackManifest(run.paths.Staging, name, arts, loops); err != nil {
 		return err
 	}
 	a.refreshPackGenPreviews(run)
@@ -480,6 +498,11 @@ func (r *packGenRun) record(art packGenArt) error {
 			// The crop the user nudged belongs to the SLOT, not to the image
 			// that happened to be in it, so it survives a replacement.
 			art.FocusX, art.FocusY = r.arts[i].FocusX, r.arts[i].FocusY
+			// So does a hand-authored motion loop: a new still poster must not
+			// cost the user the animation they made for this slot.
+			if len(art.Motion) == 0 {
+				art.Motion, art.MotionExt = r.arts[i].Motion, r.arts[i].MotionExt
+			}
 			r.arts[i] = art
 			return nil
 		}
@@ -705,4 +728,28 @@ func (a *App) emitPackGen(run *packGenRun) {
 	if a.emitter != nil {
 		a.emitter.Emit("packgen:progress", run.snapshot())
 	}
+}
+
+// packGenActiveFor reports whether a generator run holds the given live pack:
+// generating into its staging folder, or finished and waiting for Save or
+// Discard. Loop writes are refused meanwhile, because Save replaces the folder.
+func (a *App) packGenActiveFor(live string) bool {
+	a.packGenMu.Lock()
+	run := a.packGen
+	a.packGenMu.Unlock()
+	if run == nil || !run.active() {
+		return false
+	}
+	return samePath(run.paths.Live, live)
+}
+
+// samePath compares two paths after resolving symlinks, falling back to a
+// cleaned lexical comparison when either does not exist.
+func samePath(a, b string) bool {
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	return ra == rb
 }

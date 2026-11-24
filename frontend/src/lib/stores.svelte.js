@@ -2,7 +2,7 @@
 // never import wailsjs directly. Every action that can fail in a plain
 // browser (no Wails runtime) catches and no-ops, keeping the shell mountable.
 import {
-  Config, LaunchSession, ListSessions, SelectSession, PickFolder,
+  Config, LaunchSession, ResumeSession, LastChat, ChatLog, ListSessions, SelectSession, PickFolder,
   KillSession, RenameSession, SessionStats, KeyStatus, SetKey, ClearKey,
   Models, AddModel, RemoveModel, SetModelAutoContinue, SwapModel, DiscoverBedrockModels,
   DiscoverZenModels, DiscoverOllamaModels, ListProviders, AddProvider, RemoveProvider,
@@ -34,7 +34,9 @@ export const app = $state({
   ledger: { status: null, projects: [] },
   sessionKey: "", view: "home", quotaPct: null, selectedModel: "", folder: "",
   drawer: null,            // null | "providers" | "models" | "settings" | "usage" | "history"
-  launchConfirm: null,     // null | { folder, modelID, missing } — drives LaunchConfirmModal
+  settingsTab: "look",     // last Settings tab; kept until the app quits
+  launchConfirm: null,     // null | { folder, modelID, missing, last } — drives LaunchConfirmModal
+  chatLog: null,           // null | { folder, info, modelID, msgs, error } — drives ChatLogView
   about: false,            // About modal open?
   paletteOpen: false,
   launchError: "",
@@ -74,13 +76,14 @@ export const app = $state({
 
 export const toasts = $state([]);
 let toastSeq = 0;
-export function toast(msg, kind = "info") {
+// action: optional { label, run } shown as a button (stays 8 s instead of 5).
+export function toast(msg, kind = "info", action = null) {
   const id = ++toastSeq;
-  toasts.push({ id, msg, kind });
+  toasts.push({ id, msg, kind, action });
   setTimeout(() => {
     const i = toasts.findIndex((t) => t.id === id);
     if (i !== -1) toasts.splice(i, 1);
-  }, 5000);
+  }, action ? 8000 : 5000);
 }
 
 // refreshing latches a poll in flight. The 5s interval fires regardless of
@@ -187,6 +190,7 @@ export async function loadAll() {
   await refresh();
 }
 
+
 // ---- sidebar-companion actions ----
 // Kind is enforced exclusive in Go at overlay-creation time; a frontend-only
 // check would allow two pollers to exist during the transition.
@@ -231,6 +235,14 @@ export async function companionClearPack() {
   } catch (e) { toast("" + e, "error"); }
 }
 
+/** Re-read the saved config and the active pack after anything outside this
+ *  file changed which pack is in use (the Settings grid, the generator's
+ *  library, import, delete). Reloading only the pack left packPath stale. */
+export async function companionRefresh() {
+  try { app.companionCfg = await GetCompanionConfig(); } catch {}
+  await companionLoadPack();
+}
+
 // checkDependencies snapshots the external tools and, by default, opens the
 // preflight modal when a required one is missing. Running it at startup is the
 // point: without it the first sign of a missing tmux is a failed launch
@@ -272,13 +284,17 @@ export async function runPwshInstall() {
   }
 }
 
-export async function launch() {
+// resumeID, when set, continues that Claude Code conversation (claude --resume)
+// instead of starting a fresh one.
+export async function launch(resumeID = "") {
   app.launchError = "";
   if (!app.folder.trim()) { app.launchError = "Pick a project folder first."; return; }
   try {
     const m = app.models.find((x) => x.id === app.selectedModel);
     const rc = !!(prefs.rcAutoEnable && m && !m.routed);
-    const s = await LaunchSession(app.folder, app.selectedModel, rc);
+    const s = resumeID
+      ? await ResumeSession(app.folder, app.selectedModel, resumeID, rc)
+      : await LaunchSession(app.folder, app.selectedModel, rc);
     await refresh();
     app.sessionKey = s.windowID;
   } catch (e) {
@@ -337,19 +353,42 @@ export async function runLitellmInstall() {
 // Launch-confirm modal: history surfaces call askLaunch to open it; the modal's
 // Launch calls confirmLaunch (sets folder+model, closes modal+drawer, launches);
 // Cancel calls cancelLaunch.
+//
+// The box also offers to resume the folder's newest conversation: `last` is
+// undefined while it is looked up, null when there is none, else its ChatInfo.
 export function askLaunch(folder, modelID, missing = false) {
-  app.launchConfirm = { folder, modelID, missing };
+  app.launchConfirm = { folder, modelID, missing, last: undefined };
+  // Through a promise: a missing binding (plain browser) throws synchronously.
+  Promise.resolve().then(() => LastChat(folder))
+    .then((info) => info?.id ? info : null, () => null)
+    .then((last) => { if (app.launchConfirm?.folder === folder) app.launchConfirm.last = last; });
 }
-export async function confirmLaunch(folder, modelID) {
+export async function confirmLaunch(folder, modelID, resumeID = "") {
   app.folder = folder;
   if (modelID) app.selectedModel = modelID;
   app.launchConfirm = null;
+  app.chatLog = null;
   app.drawer = null;
-  await launch();
+  await launch(resumeID);
 }
 export function cancelLaunch() {
   app.launchConfirm = null;
 }
+
+// Chat log: the readable transcript of a conversation, shown over the launch
+// box. The terminal cannot lay out right-to-left text; this view can.
+let chatSeq = 0;
+export async function openChatLog(folder, info, modelID, missing = false) {
+  const seq = ++chatSeq; // $state proxies break identity checks; a counter does not
+  app.chatLog = { seq, folder, info, modelID, missing, msgs: null, error: "" };
+  try {
+    const msgs = await ChatLog(folder, info.id);
+    if (app.chatLog?.seq === seq) app.chatLog.msgs = msgs ?? [];
+  } catch (e) {
+    if (app.chatLog?.seq === seq) app.chatLog.error = "" + e;
+  }
+}
+export function closeChatLog() { app.chatLog = null; }
 
 // About panel: build info comes from Go (defaults to dev values in a plain
 // browser); openURL hands links to the OS browser, never the app webview.
@@ -507,3 +546,12 @@ export async function setLedger(on, titles) {
 export async function setLedgerExcluded(paths) { try { await SetLedgerExcluded(paths); } catch {} await refreshLedger(); }
 export async function forgetProject(key) { try { await ForgetProject(key); } catch {} await refreshLedger(); }
 export async function deleteLedger() { try { await DeleteLedger(); } catch {} await refreshLedger(); }
+
+export const SETTINGS_TABS = ["look", "terminal", "sessions", "companion", "raid"];
+
+// openSettings opens the Settings drawer, on `tab` when given, else on the
+// tab last used this run.
+export function openSettings(tab) {
+  if (SETTINGS_TABS.includes(tab)) app.settingsTab = tab;
+  app.drawer = "settings";
+}

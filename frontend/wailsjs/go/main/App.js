@@ -46,6 +46,10 @@ export function CaptureScreenshot() {
   return window['go']['main']['App']['CaptureScreenshot']();
 }
 
+export function ChatLog(arg1, arg2) {
+  return window['go']['main']['App']['ChatLog'](arg1, arg2);
+}
+
 export function ChooseRaidFolder() {
   return window['go']['main']['App']['ChooseRaidFolder']();
 }
@@ -72,6 +76,10 @@ export function ClearKey(arg1) {
 
 export function ClearRaidPack() {
   return window['go']['main']['App']['ClearRaidPack']();
+}
+
+export function CloseLoopEditor() {
+  return window['go']['main']['App']['CloseLoopEditor']();
 }
 
 export function CloseRoom(arg1) {
@@ -144,6 +152,10 @@ export function DismissMessage(arg1, arg2) {
 
 export function DropDraft(arg1, arg2) {
   return window['go']['main']['App']['DropDraft'](arg1, arg2);
+}
+
+export function EditLoop(arg1) {
+  return window['go']['main']['App']['EditLoop'](arg1);
 }
 
 export function EnableRemoteControl(arg1) {
@@ -238,6 +250,10 @@ export function KillSession(arg1) {
   return window['go']['main']['App']['KillSession'](arg1);
 }
 
+export function LastChat(arg1) {
+  return window['go']['main']['App']['LastChat'](arg1);
+}
+
 export function LastScreenshot() {
   return window['go']['main']['App']['LastScreenshot']();
 }
@@ -290,6 +306,10 @@ export function LoadCompanionPack() {
   return window['go']['main']['App']['LoadCompanionPack']();
 }
 
+export function LoopToolsStatus() {
+  return window['go']['main']['App']['LoopToolsStatus']();
+}
+
 export function Machines() {
   return window['go']['main']['App']['Machines']();
 }
@@ -300,6 +320,14 @@ export function MarkRoomSeen(arg1, arg2) {
 
 export function Models() {
   return window['go']['main']['App']['Models']();
+}
+
+export function NewClipPack(arg1) {
+  return window['go']['main']['App']['NewClipPack'](arg1);
+}
+
+export function OpenLoopClip(arg1, arg2) {
+  return window['go']['main']['App']['OpenLoopClip'](arg1, arg2);
 }
 
 export function OpenProjectDoc(arg1, arg2) {
@@ -348,6 +376,10 @@ export function PickCompanionPack() {
 
 export function PickFolder() {
   return window['go']['main']['App']['PickFolder']();
+}
+
+export function PickLoopClip() {
+  return window['go']['main']['App']['PickLoopClip']();
 }
 
 export function PickPackGenBase() {
@@ -422,6 +454,10 @@ export function RaidPackInfo() {
   return window['go']['main']['App']['RaidPackInfo']();
 }
 
+export function RateLoopWindow(arg1, arg2) {
+  return window['go']['main']['App']['RateLoopWindow'](arg1, arg2);
+}
+
 export function RecentProjects() {
   return window['go']['main']['App']['RecentProjects']();
 }
@@ -436,6 +472,10 @@ export function ReleaseDraft(arg1, arg2) {
 
 export function ReleaseThread(arg1, arg2) {
   return window['go']['main']['App']['ReleaseThread'](arg1, arg2);
+}
+
+export function RemoveLoop(arg1) {
+  return window['go']['main']['App']['RemoveLoop'](arg1);
 }
 
 export function RemoveModel(arg1) {
@@ -466,8 +506,16 @@ export function RenameSession(arg1, arg2) {
   return window['go']['main']['App']['RenameSession'](arg1, arg2);
 }
 
+export function RenderLoopPreview(arg1) {
+  return window['go']['main']['App']['RenderLoopPreview'](arg1);
+}
+
 export function RenderProjectDoc(arg1, arg2) {
   return window['go']['main']['App']['RenderProjectDoc'](arg1, arg2);
+}
+
+export function RenderSeamPreview(arg1) {
+  return window['go']['main']['App']['RenderSeamPreview'](arg1);
 }
 
 export function ReplaceRaidImage(arg1) {
@@ -488,6 +536,10 @@ export function ResetRooms() {
 
 export function RestoreRoom(arg1) {
   return window['go']['main']['App']['RestoreRoom'](arg1);
+}
+
+export function ResumeSession(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['ResumeSession'](arg1, arg2, arg3, arg4);
 }
 
 export function RevealFolder(arg1) {
@@ -528,6 +580,10 @@ export function RunBriefing() {
 
 export function SaveClipboardImage(arg1, arg2) {
   return window['go']['main']['App']['SaveClipboardImage'](arg1, arg2);
+}
+
+export function SaveLoop(arg1) {
+  return window['go']['main']['App']['SaveLoop'](arg1);
 }
 
 export function SavePackGen() {
@@ -608,6 +664,10 @@ export function SetLedgerExcluded(arg1) {
 
 export function SetLiveFocus(arg1) {
   return window['go']['main']['App']['SetLiveFocus'](arg1);
+}
+
+export function SetLoopBlend(arg1) {
+  return window['go']['main']['App']['SetLoopBlend'](arg1);
 }
 
 export function SetModelAutoContinue(arg1, arg2) {

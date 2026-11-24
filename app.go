@@ -190,6 +190,13 @@ type App struct {
 	// is replaced wholesale on every load, so the library's pictures would
 	// vanish the moment any pack was chosen. Guarded by packMu.
 	packLibrary map[string]string
+	// loopPreviews serves the loop editor's current preview (one id at a
+	// time). Separate for the same reason as packGenPreviews. Guarded by packMu.
+	loopPreviews map[string]string
+	// loopEdit is the loop editor's session, nil when it is closed. Guarded
+	// by loopMu.
+	loopEdit *loopEditSession
+	loopMu   sync.Mutex
 	// raidPaths maps a /media/raid/ id to the real file path it serves; rebuilt
 	// on every raid pack load. raidDir is the active raid pack ("" = bundled).
 	// Guarded by raidMu.
@@ -1790,13 +1797,18 @@ func (a *App) startSession(folder string, m config.Model, extraArgs []string) (S
 // LaunchSession launches a session; remoteControl additionally enables Remote
 // Control at claude startup (native Anthropic sessions only).
 func (a *App) LaunchSession(folder, modelID string, remoteControl bool) (SessionInfo, error) {
+	return a.launchWith(folder, modelID, remoteControl, nil)
+}
+
+// launchWith is LaunchSession with extra claude arguments in front (resume
+// passes --resume <id>).
+func (a *App) launchWith(folder, modelID string, remoteControl bool, extra []string) (SessionInfo, error) {
 	m, ok := a.modelByID(modelID)
 	if !ok {
 		err := fmt.Errorf("unknown model %q", modelID)
 		a.reportError(err.Error())
 		return SessionInfo{}, err
 	}
-	var extra []string
 	if remoteControl {
 		if m.IsRouted() {
 			err := fmt.Errorf("remote control needs a native Anthropic session")
@@ -1807,7 +1819,7 @@ func (a *App) LaunchSession(folder, modelID string, remoteControl bool) (Session
 		if name == "" {
 			name = m.ID
 		}
-		extra = []string{"--remote-control", name}
+		extra = append(extra, "--remote-control", name)
 	}
 	s, err := a.startSession(folder, m, extra)
 	if err != nil {

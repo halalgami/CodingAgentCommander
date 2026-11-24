@@ -1,7 +1,7 @@
 <script>
   import { goHome, setMode } from "../dashboard/dash.svelte.js";
   import { untrack } from "svelte";
-  import { app, select, swapSession, enableRemoteControl, askLaunch } from "../stores.svelte.js";
+  import { app, select, swapSession, enableRemoteControl, askLaunch, openSettings } from "../stores.svelte.js";
   import { listProjects } from "../history.js";
   import { fuzzyFilter } from "../fuzzy.js";
   import { providerDisplayLabel } from "../modelGroups.js";
@@ -121,7 +121,7 @@
     // every session/history/model row (those stay reachable first), but
     // ahead of the config rows below rather than behind all of them.
     if (!hasQuery) items.push(...docItems.slice(0, 3));
-    items.push({ label: "Settings", hint: "config", run: () => (app.drawer = "settings") });
+    items.push({ label: "Settings", hint: "config", run: () => openSettings() });
     items.push({ label: "Providers", hint: "config", run: () => (app.drawer = "providers") });
     items.push({ label: "Models", hint: "config", run: () => (app.drawer = "models") });
     items.push({ label: "About", hint: "app", run: () => (app.about = true) });

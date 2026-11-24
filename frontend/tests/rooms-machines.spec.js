@@ -98,6 +98,7 @@ test("a room arriving without a folder is announced", async ({ page }) => {
 test("settings opens machines & network", async ({ page }) => {
   await openRooms(page);
   await page.getByTestId("open-settings").click();
+  await page.getByTestId("settings-tab-sessions").click();
   await page.getByTestId("settings-machines").click();
   await expect(page.getByTestId("machines-dialog")).toBeVisible();
 });
