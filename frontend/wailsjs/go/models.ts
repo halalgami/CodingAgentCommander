@@ -379,6 +379,35 @@ export namespace deps {
 
 }
 
+export namespace dochelper {
+	
+	export class Record {
+	    action: string;
+	    modelId: string;
+	    modelLabel: string;
+	    docHash: string;
+	    question?: string;
+	    created: number;
+	    result: number[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Record(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.action = source["action"];
+	        this.modelId = source["modelId"];
+	        this.modelLabel = source["modelLabel"];
+	        this.docHash = source["docHash"];
+	        this.question = source["question"];
+	        this.created = source["created"];
+	        this.result = source["result"];
+	    }
+	}
+
+}
+
 export namespace ingest {
 	
 	export class Progress {
@@ -979,6 +1008,7 @@ export namespace main {
 	    modTime: number;
 	    size: number;
 	    sinceStart: boolean;
+	    type: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new DocEntry(source);
@@ -990,7 +1020,72 @@ export namespace main {
 	        this.modTime = source["modTime"];
 	        this.size = source["size"];
 	        this.sinceStart = source["sinceStart"];
+	        this.type = source["type"];
 	    }
+	}
+	export class HelperRunning {
+	    id: string;
+	    action: string;
+	    question: string;
+	    modelId: string;
+	    started: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new HelperRunning(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.action = source["action"];
+	        this.question = source["question"];
+	        this.modelId = source["modelId"];
+	        this.started = source["started"];
+	    }
+	}
+	export class DocHelperView {
+	    summary?: dochelper.Record;
+	    caveats?: dochelper.Record;
+	    asks: dochelper.Record[];
+	    currentHash: string;
+	    running: HelperRunning[];
+	    tooLarge: boolean;
+	    sizeKB: number;
+	    errors: Record<string, string>;
+	
+	    static createFrom(source: any = {}) {
+	        return new DocHelperView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.summary = this.convertValues(source["summary"], dochelper.Record);
+	        this.caveats = this.convertValues(source["caveats"], dochelper.Record);
+	        this.asks = this.convertValues(source["asks"], dochelper.Record);
+	        this.currentHash = source["currentHash"];
+	        this.running = this.convertValues(source["running"], HelperRunning);
+	        this.tooLarge = source["tooLarge"];
+	        this.sizeKB = source["sizeKB"];
+	        this.errors = source["errors"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class DocLink {
 	    text: string;
@@ -1108,6 +1203,7 @@ export namespace main {
 	        this.sha = source["sha"];
 	    }
 	}
+	
 	export class KeyInfo {
 	    env: string;
 	    set: boolean;

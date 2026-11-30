@@ -71,7 +71,7 @@ func TestDocBindingsUseTheKeysTheViewerReads(t *testing.T) {
 		want []string
 	}{
 		{"DocListing", docWireKeys(t, listing), []string{"entries", "root", "truncated"}},
-		{"DocEntry", docWireKeys(t, listing.Entries), []string{"modTime", "rel", "sinceStart", "size"}},
+		{"DocEntry", docWireKeys(t, listing.Entries), []string{"modTime", "rel", "sinceStart", "size", "type"}},
 		{"DocRender", docWireKeys(t, render), []string{"css", "html", "kind", "lang", "links"}},
 		{"DocLink", docWireKeys(t, linked.Links), []string{"href", "text"}},
 	}

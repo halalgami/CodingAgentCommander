@@ -6,7 +6,7 @@
   import RoomGlyph from "../rooms/RoomGlyph.svelte";
   import { revealLabel } from "../rooms/rooms.js";
   import { RevealFolder } from "../../../wailsjs/go/main/App.js";
-  import { toast } from "../stores.svelte.js";
+  import { toast, app } from "../stores.svelte.js";
 
   let {
     session, stat, isActive = false, isFinished, isErrored = false,
@@ -111,7 +111,7 @@
         class="icon" data-testid="docs-open-{session.windowID}"
         title="Documents in this project"
         onclick={() => openDocsList(stat?.cwd ?? "", session.windowID, true)}
-      >📄</button>
+      >📄{#if app.docChanged[session.windowID] > 0}<span class="docs-badge" data-testid="docs-badge-{session.windowID}">{app.docChanged[session.windowID]}</span>{/if}</button>
       {#if stat && !stat.remoteControl}
         <button class="icon" data-testid="rc-button" disabled={!native}
           title={native ? "Enable remote control (phone handoff)" : "Remote control needs a native Anthropic session"}
@@ -238,6 +238,7 @@
   }
   .icon:hover { color: var(--text-0); background: var(--surface-3); }
   .icon:disabled { opacity: 0.35; cursor: default; }
+  .docs-badge { margin-left: 3px; font-size: 10px; line-height: 1; padding: 1px 4px; border-radius: 8px; background: var(--surface-3); color: var(--text-0); }
   .kill.armed { color: var(--crit); font-weight: 600; }
 
   .meter {

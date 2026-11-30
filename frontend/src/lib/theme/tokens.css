@@ -38,7 +38,7 @@
   --t-fast: 120ms; --t-med: 200ms;
 
   /* layout */
-  --titlebar-h: 38px; --sidebar-w: 300px;
+  --titlebar-h: 38px; --sidebar-w: 300px; --sidebar-divider-w: 4px;
 }
 @media (prefers-reduced-motion: reduce) {
   :root { --t-fast: 0ms; --t-med: 0ms; }

@@ -6,7 +6,7 @@
   import { fuzzyFilter } from "../fuzzy.js";
   import { providerDisplayLabel } from "../modelGroups.js";
   import { listProjectDocs } from "../projectdocs.js";
-  import { openDoc } from "../docview.svelte.js";
+  import { openDoc, openLibrary } from "../docview.svelte.js";
   import { shots, captureInto, lastScreenshotInto, attachFileInto } from "../attachments.svelte.js";
   import { pickDocRoot, docPaletteItems } from "../docs.js";
   import { rooms, openPanelFor, shareOrSetup, openJoin } from "../rooms/rooms.svelte.js";
@@ -125,7 +125,9 @@
     items.push({ label: "Providers", hint: "config", run: () => (app.drawer = "providers") });
     items.push({ label: "Models", hint: "config", run: () => (app.drawer = "models") });
     items.push({ label: "About", hint: "app", run: () => (app.about = true) });
-    // After the config rows: a busy palette must still show Settings (doc-viewer spec).
+    items.push({ label: "Documents in another project…", hint: "documents", keepOpen: true, run: () => { query = "Docs: "; hi = 0; inputEl?.focus(); } });
+    if (docRoot) items.push({ label: "Open Documents library", hint: "⌘⇧O", run: () => openLibrary(docRoot, "recent") });
+    // After the config rows: a busy palette must still show Settings (docs-library spec).
     items.push({ label: "Dashboard", hint: "view", run: goHome });
     items.push({ label: "Dashboard: Triage", hint: "view", run: () => setMode("triage") });
     items.push({ label: "Dashboard: River", hint: "view", run: () => setMode("river") });
@@ -134,6 +136,11 @@
     items.push({ label: "Dashboard: Fleet Ops", hint: "view", run: () => setMode("fleet") });
     items.push({ label: "Dashboard: CIC", hint: "view", run: () => setMode("cic") });
     items.push({ label: "Dashboard: Sector Map", hint: "view", run: () => setMode("sector") });
+    // One row per history project stands in for a "documents in another project" picker.
+    for (const r of histItems) {
+      const short = r.folder.split("/").slice(-2).join("/");
+      items.push({ label: `Docs: ${short}`, hint: "documents", projDoc: true, run: () => openLibrary(r.folder, "all") });
+    }
     // Rooms (UX spec §4): open a room, share an open session's project, join, machines.
     for (const r of rooms.list) {
       if (!r.closed) items.push({ label: `Open room: ${r.name}`, hint: "rooms", run: () => openPanelFor(r.id, true) });
@@ -158,11 +165,14 @@
   // cap let them push Settings/Models/About off the list. Ranking is unchanged.
   const results = $derived.by(() => {
     let rest = 0;
-    return fuzzyFilter(query, actions, (a) => a.label).filter((a) => a.model || rest++ < 12);
+    // "Docs: <project>" rows score well for "docs" and would evict `Doc: X`
+    // rows from the cap, so project rows rank after everything else (stable).
+    const ranked = fuzzyFilter(query, actions, (a) => a.label);
+    return [...ranked.filter((a) => !a.projDoc), ...ranked.filter((a) => a.projDoc)].filter((a) => a.model || rest++ < 12);
   });
 
   function pick(a) {
-    app.paletteOpen = false;
+    if (!a.keepOpen) app.paletteOpen = false;
     a.run();
   }
   function onkeydown(e) {

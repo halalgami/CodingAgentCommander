@@ -108,6 +108,9 @@ type DocEntry struct {
 	// detect which files a session wrote (spec R3.3) — and it is always false
 	// for a project-wide listing, which has no session to be relative to.
 	SinceStart bool `json:"sinceStart"`
+	// Type is the docType classification (spec, plan, state, agent, guide,
+	// data, other), derived from Rel alone.
+	Type string `json:"type"`
 }
 
 // DocListing is what the palette renders. Truncated is surfaced in the UI
@@ -281,7 +284,7 @@ func statDocs(root string, names []string) []DocEntry {
 			continue
 		}
 		entries = append(entries, DocEntry{
-			Rel: rel, ModTime: fi.ModTime().Unix(), Size: fi.Size(),
+			Rel: rel, ModTime: fi.ModTime().Unix(), Size: fi.Size(), Type: docType(rel),
 		})
 	}
 	return entries

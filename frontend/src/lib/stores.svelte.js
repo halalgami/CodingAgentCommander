@@ -18,6 +18,7 @@ import { BrowserOpenURL, EventsOn } from "../../wailsjs/runtime/runtime.js";
 import { migrateHistoryOnce } from "./history.js";
 import { prefs } from "./prefs.svelte.js";
 import { forget } from "./termbus.js";
+import { listSessionDocs } from "./projectdocs.js";
 import { computeFirstRunOfDay } from "./dayRollover.js";
 
 // How long a latched app-level error stays attributed to a session. Generic
@@ -39,6 +40,7 @@ export const app = $state({
   chatLog: null,           // null | { folder, info, modelID, msgs, error } — drives ChatLogView
   about: false,            // About modal open?
   paletteOpen: false,
+  docChanged: {},          // windowID -> count of docs changed since that session started (card badge)
   launchError: "",
   // LiteLLM first-run installer. null = closed; object = open, driving
   // LitellmRuntimeModal: { python, canInstall, running, log[], error, done }.
@@ -92,6 +94,35 @@ export function toast(msg, kind = "info", action = null) {
 // redoing the same work the one before it had not finished.
 let refreshing = false;
 
+// Card badge counts. Piggybacks on the 5s refresh (no timer of its own) but
+// each session is re-counted at most once per DOC_COUNT_TTL_MS, and at most
+// DOC_COUNT_PER_TICK sessions per tick so many sessions never fan out at once.
+// A failed count keeps the previous value. Never touches a model.
+const DOC_COUNT_TTL_MS = 30000;
+const DOC_COUNT_PER_TICK = 2;
+const docCountAt = new Map();
+
+function refreshDocCounts(ids) {
+  const now = Date.now();
+  for (const k of [...docCountAt.keys()]) if (!ids.includes(k)) docCountAt.delete(k);
+  if (Object.keys(app.docChanged).some((k) => !ids.includes(k))) {
+    app.docChanged = Object.fromEntries(Object.entries(app.docChanged).filter(([k]) => ids.includes(k)));
+  }
+  const due = ids
+    .filter((id) => now - (docCountAt.get(id) ?? 0) >= DOC_COUNT_TTL_MS)
+    .sort((a, b) => (docCountAt.get(a) ?? 0) - (docCountAt.get(b) ?? 0))
+    .slice(0, DOC_COUNT_PER_TICK);
+  for (const id of due) {
+    docCountAt.set(id, now); // stamped on attempt: a failure is not retried every 5s
+    listSessionDocs(id)
+      .then((l) => {
+        const n = (l?.entries ?? []).filter((e) => e.sinceStart).length;
+        if (app.docChanged[id] !== n) app.docChanged = { ...app.docChanged, [id]: n };
+      })
+      .catch(() => {});
+  }
+}
+
 export async function refresh() {
   if (refreshing) return;
   refreshing = true;
@@ -117,6 +148,7 @@ async function refreshOnce() {
     const next = {};
     ids.forEach((id, i) => { next[id] = stats[i]; });
     app.stats = next;
+    refreshDocCounts(ids);
   } catch { /* plain browser / backend gone */ }
   try { app.companionState = await CompanionState(); } catch {}
   // The latch has no timer of its own; refresh() runs on a 5s poll (App.svelte)

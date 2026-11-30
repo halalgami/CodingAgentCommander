@@ -33,8 +33,7 @@
   import { initRooms, unread as roomsUnread, queued as roomsQueued, rooms, refreshProjects, followSelection, setNewRoomHandler, openPanelFor, onRoomPaste } from "./lib/rooms/rooms.svelte.js";
   import RoomPanel from "./lib/rooms/RoomPanel.svelte";
   import HistoryDrawer from "./lib/components/HistoryDrawer.svelte";
-  import DocViewer from "./lib/components/DocViewer.svelte";
-  import DocsDrawer from "./lib/components/DocsDrawer.svelte";
+  import DocsLibrary from "./lib/components/DocsLibrary.svelte";
   import { openDoc, openDocsList } from "./lib/docview.svelte.js";
   import LaunchConfirmModal from "./lib/components/LaunchConfirmModal.svelte";
   import ChatLogView from "./lib/components/ChatLogView.svelte";
@@ -197,8 +196,7 @@
   {#if rooms.machines}<MachinesDialog />{/if}
   <RoomsConfirm />
   {#if app.drawer === "history"}<HistoryDrawer />{/if}
-  {#if app.drawer === "docview"}<DocViewer />{/if}
-  {#if app.drawer === "docs"}<DocsDrawer />{/if}
+  {#if app.drawer === "docs"}<DocsLibrary />{/if}
   <CommandPalette />
   <LaunchConfirmModal />
   <ChatLogView />
@@ -258,7 +256,7 @@
   }
   .content { flex: 1; display: flex; min-height: 0; position: relative; }
   .divider {
-    width: 4px; cursor: col-resize; flex: none;
+    width: var(--sidebar-divider-w); cursor: col-resize; flex: none;
     background: transparent;
     transition: background var(--t-fast) var(--ease-out);
   }

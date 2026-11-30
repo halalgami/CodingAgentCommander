@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   DOC_SANDBOX, docSrcdoc, pickDocRoot, docPaletteItems, relDocTime,
-  joinDocPath, classifyDocLink, resolveDocRel,
+  joinDocPath, classifyDocLink, resolveDocRel, sessionTabLists,
 } from "./docs.js";
 
 // The tripwire for the whole design. Rendered markdown comes from cloned
@@ -110,4 +110,102 @@ test("relative links resolve against the containing document", () => {
   assert.equal(resolveDocRel("docs/a.md", "../../escape.md"), null);
   assert.equal(resolveDocRel("a.md", "/abs.md"), null);
   assert.equal(resolveDocRel("a.md", "https://example.com/x.md"), null);
+});
+
+import {
+  groupDocs, recentDocs, togglePin, pickHelperModel, helperProviders, helperModelsFor,
+} from "./docs.js";
+
+test("groupDocs orders by table and drops empty groups", () => {
+  const e = [
+    { rel: "a", type: "guide" }, { rel: "b", type: "spec" },
+    { rel: "c", type: "guide" }, { rel: "d", type: "plan" },
+  ];
+  const g = groupDocs(e);
+  assert.deepEqual(g.map((x) => x.type), ["spec", "plan", "guide"]);
+  assert.deepEqual(g.map((x) => x.label), ["Specs", "Plans", "Guides"]);
+  assert.deepEqual(g[2].entries.map((x) => x.rel), ["a", "c"]);
+});
+
+test("recentDocs puts pins first and skips missing", () => {
+  const e = [{ rel: "a" }, { rel: "b" }, { rel: "c" }];
+  const r = recentDocs(e, ["c", "gone", "a"]);
+  assert.deepEqual(r.pinned.map((x) => x.rel), ["c", "a"]);
+  assert.deepEqual(r.recent.map((x) => x.rel), ["b"]);
+});
+
+test("togglePin adds then removes without mutating", () => {
+  const p0 = { "/r": ["x"] };
+  const p1 = togglePin(p0, "/r", "y");
+  assert.deepEqual(p1, { "/r": ["x", "y"] });
+  assert.deepEqual(p0, { "/r": ["x"] });
+  const p2 = togglePin(p1, "/r", "x");
+  assert.deepEqual(p2, { "/r": ["y"] });
+  assert.deepEqual(togglePin({}, "/q", "z"), { "/q": ["z"] });
+});
+
+const M = (id, provider = "anthropic", routed = false) => ({ id, label: id, provider, routed });
+
+test("pickHelperModel prefers saved", () => {
+  const ms = [M("claude-haiku-4-5"), M("other")];
+  assert.deepEqual(pickHelperModel(ms, "other"), { id: "other", note: "" });
+});
+
+test("pickHelperModel picks highest native haiku", () => {
+  const ms = [M("claude-sonnet-4"), M("claude-haiku-4-5"), M("claude-haiku-5-5", "x", true), M("claude-haiku-5-1")];
+  assert.equal(pickHelperModel(ms, "").id, "claude-haiku-5-1");
+  assert.equal(pickHelperModel(ms, "").note, "");
+});
+
+test("pickHelperModel falls back to first native then first model", () => {
+  assert.equal(pickHelperModel([M("r1", "x", true), M("n1"), M("n2")], "").id, "n1");
+  assert.equal(pickHelperModel([M("r1", "x", true), M("r2", "x", true)], "").id, "r1");
+});
+
+test("pickHelperModel notes a removed saved model", () => {
+  const r = pickHelperModel([M("claude-haiku-4-5")], "gone");
+  assert.deepEqual(r, { id: "claude-haiku-4-5", note: "Saved model no longer configured" });
+});
+
+test("pickHelperModel empty catalog", () => {
+  assert.deepEqual(pickHelperModel([], ""), { id: "", note: "Add a model in Settings" });
+  assert.deepEqual(pickHelperModel(undefined, "x"), { id: "", note: "Add a model in Settings" });
+});
+
+test("helperProviders and helperModelsFor keep catalog order", () => {
+  const ms = [M("a", "p1"), M("b", "p2"), M("c", "p1")];
+  assert.deepEqual(helperProviders(ms), ["p1", "p2"]);
+  assert.deepEqual(helperModelsFor(ms, "p1").map((m) => m.id), ["a", "c"]);
+});
+
+test("docSrcdoc injects theme vars and keeps the CSP", () => {
+  const s = docSrcdoc("<p>x</p>", "", { bg: "#111", fg: "#eee", dim: "#999", border: "#333", code: "#222", accent: "#0af" });
+  assert.match(s, /--doc-bg:\s*#111/);
+  assert.match(s, /--doc-accent:\s*#0af/);
+  assert.ok(s.includes(`default-src 'none'; img-src data:; style-src 'unsafe-inline'`));
+  assert.ok(docSrcdoc("x").includes("var(--doc-bg"));
+});
+
+test("pickHelperModel ignores date stamps in ids", () => {
+  const a = [M("claude-3-haiku-20240307"), M("claude-3-5-haiku-20241022")];
+  assert.equal(pickHelperModel(a, "").id, "claude-3-5-haiku-20241022");
+  const b = [M("claude-haiku-4-5-20251001"), M("claude-haiku-5-5")];
+  assert.equal(pickHelperModel(b, "").id, "claude-haiku-5-5");
+});
+
+test("docSrcdoc drops unsafe theme var values", () => {
+  const s = docSrcdoc("x", "", { bg: "</style><script>alert(1)</script>", fg: "#eee" });
+  assert.ok(!s.includes("<script>"));
+  assert.ok(!s.includes("--doc-bg:"));
+  assert.match(s, /--doc-fg:\s*#eee/);
+});
+
+test("sessionTabLists follows the since-set, falling back to everything when it is empty", () => {
+  const es = [{ rel: "a.md", sinceStart: true }, { rel: "b.md", sinceStart: false }];
+  assert.equal(sessionTabLists(es, "a.md"), true);
+  assert.equal(sessionTabLists(es, "b.md"), false);
+  assert.equal(sessionTabLists(es, "c.md"), false);
+  const none = [{ rel: "a.md", sinceStart: false }, { rel: "b.md", sinceStart: false }];
+  assert.equal(sessionTabLists(none, "b.md"), true);
+  assert.equal(sessionTabLists(null, "a.md"), false);
 });

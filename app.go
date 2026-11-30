@@ -122,6 +122,7 @@ type App struct {
 	sidebar        *sidebar.Store
 	stats          statsState                 // Al Asturlab (stats_bindings.go)
 	ai             aiState                    // Al Asturlab AI features (asturlab_ai_bindings.go)
+	dh             docHelperState             // documents library helper (dochelper_bindings.go)
 	roomsSvc       roomsState                 // Commander rooms (rooms_bindings.go)
 	roomStatus     atomic.Pointer[statusPump] // automatic room status (rooms_status.go)
 	roomAgents     atomic.Pointer[roomAgents] // room MCP tools, inserts, listening (rooms_agent.go)
@@ -618,23 +619,65 @@ func (a *App) settingsPath() string {
 	return filepath.Join(home, ".claude", "settings.json")
 }
 
+type shutdownStep struct {
+	name string
+	fn   func()
+}
+
+// shutdownSteps lists the quit work in order. Rooms (the libp2p host and its
+// mDNS server) is the step most likely to block, so it runs LAST: when the
+// watchdog cuts a hang short, the ledger has flushed, Commander's Stop hook is
+// out of ~/.claude/settings.json and the router is down.
+func (a *App) shutdownSteps() []shutdownStep {
+	return []shutdownStep{
+		{"overlay", overlayCloseFn},
+		{"ledger", a.ledger.stop},
+		{"stop hook", func() { _ = hookmgr.Remove(a.settingsPath()) }},
+		{"local listener", func() {
+			if a.wsListener != nil {
+				_ = a.wsListener.Close() // stop the local http server (was leaked before)
+			}
+		}},
+		{"router", func() {
+			if a.router != nil {
+				_ = a.router.Stop()
+			}
+			// Belt-and-suspenders: reap any litellm worker Stop() may have missed, then
+			// remove the generated yaml + hook (regenerated fresh on next launch).
+			router.ReapStale(a.litellmConfigPath())
+			a.removeRouterFiles()
+		}},
+		{"ai calls", a.aiCancelAll}, // Asturlab + doc helper; cancel only, never waits
+		{"rooms", a.closeRooms},
+	}
+}
+
+// shutdownStepOrder is the step names, for the ordering test.
+func shutdownStepOrder() []string {
+	var a App
+	var out []string
+	for _, st := range a.shutdownSteps() {
+		out = append(out, st.name)
+	}
+	return out
+}
+
 // shutdown is the Wails OnShutdown hook: remove Commander's Stop hook, stop the
 // router, and clean up the generated router files so nothing lingers on disk.
+//
+// Every step runs under a watchdog (shutdown_watchdog.go): each is timed into
+// ~/.local/state/commander/shutdown.log, and if the whole hook runs past
+// shutdownTimeout the goroutines are dumped there and the process exits rather
+// than freezing into a Force Quit.
 func (a *App) shutdown(ctx context.Context) {
-	overlayCloseFn()
-	a.closeRooms()
-	a.ledger.stop()
-	_ = hookmgr.Remove(a.settingsPath())
-	if a.wsListener != nil {
-		_ = a.wsListener.Close() // stop the local http server (was leaked before)
+	w, closeLog := openShutdownLog()
+	defer closeLog()
+	tr := newShutdownTrace(w, shutdownTimeout, func() { os.Exit(0) })
+	tr.logf("%s", tmuxState())
+	for _, st := range a.shutdownSteps() {
+		tr.step(st.name, st.fn)
 	}
-	if a.router != nil {
-		_ = a.router.Stop()
-	}
-	// Belt-and-suspenders: reap any litellm worker Stop() may have missed, then
-	// remove the generated yaml + hook (regenerated fresh on next launch).
-	router.ReapStale(a.litellmConfigPath())
-	a.removeRouterFiles()
+	tr.done()
 }
 
 // removeRouterFiles deletes the generated LiteLLM config and its callback hook.
@@ -749,6 +792,9 @@ func (a *App) startup(ctx context.Context) {
 	// pip-user, and /etc/paths.d locations visible so tmux/claude/litellm
 	// resolve the same as from a terminal.
 	launch.AugmentPATH()
+	// After AugmentPATH so a Finder launch finds tmux. Off the startup path:
+	// a wedged tmux must not delay the window.
+	go logLaunch()
 	// Must run before loadConfigFrom, which creates config.toml when absent.
 	a.mu.Lock()
 	a.freshInstall = detectFreshInstall(configPath())

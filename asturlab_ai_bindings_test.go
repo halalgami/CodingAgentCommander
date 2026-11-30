@@ -321,3 +321,81 @@ func TestBriefingCarriesAskDisclosure(t *testing.T) {
 		t.Fatalf("view %+v", v)
 	}
 }
+
+// ctxRunner blocks until its context ends and reports each start.
+type ctxRunner struct{ started chan struct{} }
+
+func (r ctxRunner) Run(ctx context.Context, _, _, _ string) (json.RawMessage, error) {
+	r.started <- struct{}{}
+	<-ctx.Done()
+	return nil, errors.New("could not run claude: signal: killed")
+}
+
+func aiQuitStep(t *testing.T, a *App) func() {
+	t.Helper()
+	for _, st := range a.shutdownSteps() {
+		if st.name == "ai calls" {
+			return st.fn
+		}
+	}
+	t.Fatal("no ai calls shutdown step")
+	return nil
+}
+
+// A briefing or ask clicked after quit began never starts a model call.
+func TestAsturlabRefusedAfterQuit(t *testing.T) {
+	a, f := aiTestApp(t)
+	f.answers = []string{goodBrief, goodBrief, goodBrief}
+	aiQuitStep(t, a)()
+	if v := a.RunBriefing(); v.Error != "Commander is quitting" {
+		t.Fatalf("briefing = %+v", v)
+	}
+	if v := a.AskStats("where did my turns go?"); v.Error != "Commander is quitting" {
+		t.Fatalf("ask = %+v", v)
+	}
+	if f.calls() != 0 {
+		t.Fatalf("model called %d times after quit", f.calls())
+	}
+}
+
+// The quit step cancels a running briefing / ask without waiting for it.
+func TestAsturlabQuitCancelsRunning(t *testing.T) {
+	for _, name := range []string{"briefing", "ask"} {
+		t.Run(name, func(t *testing.T) {
+			a, _ := aiTestApp(t)
+			r := ctxRunner{started: make(chan struct{}, 4)}
+			a.ai.mu.Lock()
+			a.ai.runner = r
+			a.ai.mu.Unlock()
+			errc := make(chan string, 1)
+			go func() {
+				if name == "briefing" {
+					errc <- a.RunBriefing().Error
+				} else {
+					errc <- a.AskStats("where did my turns go?").Error
+				}
+			}()
+			select {
+			case <-r.started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("runner never started")
+			}
+			quit := aiQuitStep(t, a)
+			returned := make(chan struct{})
+			go func() { quit(); close(returned) }()
+			select {
+			case <-returned:
+			case <-time.After(time.Second):
+				t.Fatal("shutdown step blocked")
+			}
+			select {
+			case e := <-errc:
+				if e != "Commander is quitting" {
+					t.Fatalf("cancelled call error = %q", e)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("running call was not cancelled")
+			}
+		})
+	}
+}

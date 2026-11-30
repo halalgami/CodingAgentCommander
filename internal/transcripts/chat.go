@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -86,6 +87,36 @@ func capText(s string) string {
 	return s
 }
 
+// harnessTag matches the tagged lines Claude Code writes as "user" turns —
+// slash commands and their output, ! shell input/output, reminders, hook
+// output, background-task notifications. A real prompt can start with "<"
+// too (pasted HTML, "<- this"), so only these names are hidden.
+var harnessTag = regexp.MustCompile(`^<(command-[a-z-]+|local-command-[a-z-]+|bash-(input|stdout|stderr)|system-reminder|task-notification|user-prompt-submit-hook|persisted-output)[\s>/]`)
+
+// readLine returns the next line (with its '\n', if any) as a view that is
+// valid until the next call. A line longer than MaxLine is consumed without
+// being kept: over is true and line is nil, so memory stays bounded by
+// MaxLine plus one reader buffer however long the line is.
+func readLine(br *bufio.Reader, scratch []byte) (line, _ []byte, over bool, err error) {
+	b, err := br.ReadSlice('\n')
+	if err != bufio.ErrBufferFull {
+		return b, scratch, false, err
+	}
+	scratch = append(scratch[:0], b...)
+	for err == bufio.ErrBufferFull {
+		b, err = br.ReadSlice('\n')
+		if !over && len(scratch)+len(b) <= MaxLine {
+			scratch = append(scratch, b...)
+		} else {
+			over = true
+		}
+	}
+	if over {
+		return nil, scratch[:0], true, err
+	}
+	return scratch, scratch, false, err
+}
+
 // ReadChat reads a transcript's conversation. Claude writes each content
 // block of one answer as its own line, so consecutive assistant prose is
 // joined into one message. Only the last MaxChatMessages are returned.
@@ -102,9 +133,11 @@ func ReadChat(path string) (ChatInfo, []ChatMsg, error) {
 
 	var msgs []ChatMsg
 	br := bufio.NewReaderSize(f, 256*1024)
+	var scratch []byte
 	for {
-		b, readErr := br.ReadBytes('\n')
-		if len(b) > 0 && len(b) <= MaxLine {
+		b, s, over, readErr := readLine(br, scratch)
+		scratch = s
+		if len(b) > 0 && !over {
 			var l chatLine
 			if json.Unmarshal(b, &l) == nil {
 				switch {
@@ -114,7 +147,7 @@ func ReadChat(path string) (ChatInfo, []ChatMsg, error) {
 					t := l.text()
 					// Slash commands, their output and harness caveats are
 					// tagged lines the user never typed as prose.
-					if t == "" || (l.Type == "user" && (strings.HasPrefix(t, "<") || strings.HasPrefix(t, "[Request interrupted"))) {
+					if t == "" || (l.Type == "user" && (harnessTag.MatchString(t) || strings.HasPrefix(t, "[Request interrupted"))) {
 						break
 					}
 					if n := len(msgs); n > 0 && l.Type == "assistant" && msgs[n-1].Role == "assistant" {

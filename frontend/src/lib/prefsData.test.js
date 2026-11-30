@@ -52,6 +52,7 @@ test("defaults are the spec values", () => {
     dashMode: "triage", dashRiverWindow: 10, dashMotion: true,
     // Rooms UX 1.5a: docked panel width.
     roomPanelW: 360,
+    docPins: {}, docHelperModel: "", docHelperOpen: true,
   });
 });
 

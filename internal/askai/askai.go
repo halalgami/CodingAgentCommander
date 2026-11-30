@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/halalgami/CodingAgentCommander/internal/launch"
 	"github.com/halalgami/CodingAgentCommander/internal/proc"
 )
 
@@ -23,6 +25,12 @@ const Timeout = 90 * time.Second
 
 type Runner interface {
 	Run(ctx context.Context, model, prompt, schema string) (json.RawMessage, error)
+}
+
+// EnvRunner is a Runner that can also run with extra environment variables
+// (e.g. a routed model's base URL and auth token).
+type EnvRunner interface {
+	RunEnv(ctx context.Context, model string, env map[string]string, prompt, schema string) (json.RawMessage, error)
 }
 
 // Argv builds the claude argv. The prompt goes on stdin, never argv: on
@@ -77,6 +85,13 @@ func Decode(stdout []byte) (json.RawMessage, error) {
 type Claude struct{ Bin string }
 
 func (c Claude) Run(ctx context.Context, model, prompt, schema string) (json.RawMessage, error) {
+	return c.RunEnv(ctx, model, nil, prompt, schema)
+}
+
+// RunEnv is Run with extra environment entries layered over the cleaned parent
+// environment. The hardening (stdin prompt, no tools, no settings, empty cwd,
+// timeout) is identical for every call.
+func (c Claude) RunEnv(ctx context.Context, model string, env map[string]string, prompt, schema string) (json.RawMessage, error) {
 	bin := c.Bin
 	if bin == "" {
 		bin = "claude"
@@ -91,7 +106,7 @@ func (c Claude) Run(ctx context.Context, model, prompt, schema string) (json.Raw
 	cmd := proc.Hide(exec.CommandContext(ctx, bin, Argv(model, schema)...))
 	cmd.Stdin = strings.NewReader(prompt)
 	cmd.Dir = dir
-	cmd.Env = cleanEnv(os.Environ())
+	cmd.Env = mergeEnv(os.Environ(), env)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	runErr := cmd.Run()
@@ -119,4 +134,33 @@ func cleanEnv(parent []string) []string {
 		out = append(out, kv)
 	}
 	return out
+}
+
+// mergeEnv is cleanEnv(parent) with extra layered on top. When extra is
+// non-empty, every launch.EnvKeys() variable is first dropped from the parent,
+// so a routing key Commander itself inherited (a stray ANTHROPIC_BASE_URL or
+// ANTHROPIC_AUTH_TOKEN) never reaches a native-model call; extra then supplies
+// exactly what this call needs. A nil/empty extra leaves cleanEnv untouched.
+func mergeEnv(parent []string, extra map[string]string) []string {
+	out := cleanEnv(parent)
+	if len(extra) == 0 {
+		return out
+	}
+	managed := launch.EnvKeys()
+	kept := out[:0]
+	for _, kv := range out {
+		k, _, _ := strings.Cut(kv, "=")
+		if _, replaced := extra[k]; !replaced && !slices.Contains(managed, k) {
+			kept = append(kept, kv)
+		}
+	}
+	keys := make([]string, 0, len(extra))
+	for k := range extra {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		kept = append(kept, k+"="+extra[k])
+	}
+	return kept
 }

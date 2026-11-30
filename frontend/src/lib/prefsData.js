@@ -26,6 +26,8 @@ export const DEFAULTS = Object.freeze({
   dashMode: "triage", dashRiverWindow: 10, dashMotion: true,
   // Width in px of the docked room panel (rooms UX 1.5a).
   roomPanelW: 360,
+  // Docs library: pinned rels per project root, helper model id, helper pane open.
+  docPins: {}, docHelperModel: "", docHelperOpen: true,
   // Companion config is Go-owned (companion.json), not a UI pref — see
   // CompanionConfig / GetCompanionConfig.
 });

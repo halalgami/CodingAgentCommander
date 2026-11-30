@@ -150,6 +150,18 @@ export function DismissMessage(arg1, arg2) {
   return window['go']['main']['App']['DismissMessage'](arg1, arg2);
 }
 
+export function DocHelperCancel(arg1) {
+  return window['go']['main']['App']['DocHelperCancel'](arg1);
+}
+
+export function DocHelperRun(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['DocHelperRun'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function DocHelperState(arg1, arg2) {
+  return window['go']['main']['App']['DocHelperState'](arg1, arg2);
+}
+
 export function DropDraft(arg1, arg2) {
   return window['go']['main']['App']['DropDraft'](arg1, arg2);
 }

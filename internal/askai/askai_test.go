@@ -85,3 +85,67 @@ printf '{"structured_output":{"files":%s,"leak":"%s","tok":"%s","stdin":"%s"}}' 
 		t.Fatalf("got %s", out)
 	}
 }
+
+func TestMergeEnvReplacesAndDropsSessionMarkers(t *testing.T) {
+	got := mergeEnv(
+		[]string{"ANTHROPIC_BASE_URL=old", "CLAUDECODE=1", "PATH=/bin"},
+		map[string]string{"ANTHROPIC_BASE_URL": "new", "ANTHROPIC_MODEL": "m"},
+	)
+	n := 0
+	for _, kv := range got {
+		if strings.HasPrefix(kv, "ANTHROPIC_BASE_URL=") {
+			n++
+			if kv != "ANTHROPIC_BASE_URL=new" {
+				t.Fatalf("base url not replaced: %q", kv)
+			}
+		}
+		if strings.HasPrefix(kv, "CLAUDECODE=") {
+			t.Fatalf("session marker kept: %v", got)
+		}
+	}
+	if n != 1 {
+		t.Fatalf("want exactly one ANTHROPIC_BASE_URL, got %d in %v", n, got)
+	}
+	if !slices.Contains(got, "ANTHROPIC_MODEL=m") || !slices.Contains(got, "PATH=/bin") {
+		t.Fatalf("missing entries: %v", got)
+	}
+}
+
+func TestMergeEnvDropsStrayRoutingKeys(t *testing.T) {
+	got := mergeEnv(
+		[]string{"ANTHROPIC_AUTH_TOKEN=stray", "ANTHROPIC_BASE_URL=http://x", "PATH=/bin"},
+		map[string]string{"ANTHROPIC_MODEL": "m"},
+	)
+	for _, kv := range got {
+		if strings.HasPrefix(kv, "ANTHROPIC_AUTH_TOKEN=") || strings.HasPrefix(kv, "ANTHROPIC_BASE_URL=") {
+			t.Fatalf("stray routing key survived: %v", got)
+		}
+	}
+	if !slices.Contains(got, "ANTHROPIC_MODEL=m") || !slices.Contains(got, "PATH=/bin") {
+		t.Fatalf("missing entries: %v", got)
+	}
+	// nil extra: identical to cleanEnv (Asturlab behaviour).
+	if !slices.Equal(mergeEnv([]string{"ANTHROPIC_AUTH_TOKEN=a", "CLAUDECODE=1"}, nil), []string{"ANTHROPIC_AUTH_TOKEN=a"}) {
+		t.Fatal("nil extra must behave like cleanEnv")
+	}
+}
+
+func TestRunEnvReachesChild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fake")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fake-claude")
+	os.WriteFile(bin, []byte(`#!/bin/sh
+cat >/dev/null
+printf '{"structured_output":{"model":"%s","tok":"%s"}}' "$ANTHROPIC_MODEL" "$ANTHROPIC_AUTH_TOKEN"
+`), 0o755)
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "stray")
+	out, err := Claude{Bin: bin}.RunEnv(context.Background(), "haiku", map[string]string{"ANTHROPIC_MODEL": "m1"}, "p", "{}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != `{"model":"m1","tok":""}` {
+		t.Fatalf("got %s", out)
+	}
+}

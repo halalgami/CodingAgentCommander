@@ -1,6 +1,7 @@
 package transcripts
 
 import (
+	"bufio"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,5 +79,59 @@ func TestReadChatCapsMessageCountAndLength(t *testing.T) {
 	}
 	if n := len([]rune(msgs[0].Text)); n > MaxChatText+1 {
 		t.Errorf("text not capped: %d runes", n)
+	}
+}
+
+func TestReadChatKeepsRealPromptsThatStartWithAnAngleBracket(t *testing.T) {
+	body := `{"type":"user","message":{"role":"user","content":"<system-reminder>x</system-reminder>"}}
+{"type":"user","message":{"role":"user","content":"<task-notification>done</task-notification>"}}
+{"type":"user","message":{"role":"user","content":"<bash-input>ls</bash-input>"}}
+{"type":"user","message":{"role":"user","content":"<local-command-stdout>ok</local-command-stdout>"}}
+{"type":"user","message":{"role":"user","content":"<div class=\"x\">why is this centred?</div>"}}
+{"type":"user","message":{"role":"user","content":"<- this arrow is wrong"}}
+`
+	_, msgs, err := ReadChat(writeChat(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range msgs {
+		got = append(got, m.Text)
+	}
+	want := []string{`<div class="x">why is this centred?</div>`, "<- this arrow is wrong"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("got %q want %q", got, want)
+	}
+}
+
+func TestReadChatSkipsOverLongLinesWithoutLosingTheRest(t *testing.T) {
+	huge := `{"type":"user","message":{"role":"user","content":"` + strings.Repeat("a", MaxLine+10) + `"}}`
+	body := `{"type":"user","message":{"role":"user","content":"before"}}` + "\n" + huge + "\n" +
+		`{"type":"user","message":{"role":"user","content":"after"}}` + "\n"
+	_, msgs, err := ReadChat(writeChat(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 2 || msgs[0].Text != "before" || msgs[1].Text != "after" {
+		t.Fatalf("msgs = %d %+v", len(msgs), msgs)
+	}
+}
+
+func TestReadLineBoundsMemoryOnOverLongLines(t *testing.T) {
+	huge := strings.Repeat("a", MaxLine*3) + "\nnext\n"
+	br := bufio.NewReaderSize(strings.NewReader(huge), 256*1024)
+	var scratch []byte
+	line, scratch, over, err := readLine(br, scratch)
+	if err != nil || !over || line != nil {
+		t.Fatalf("first: over=%v err=%v len=%d", over, err, len(line))
+	}
+	// append's growth overshoots MaxLine a little; the point is that a 3x
+	// MaxLine line does not cost 3x MaxLine.
+	if cap(scratch) >= 2*MaxLine {
+		t.Errorf("scratch grew to %d for a %d-byte line", cap(scratch), 3*MaxLine)
+	}
+	line, _, over, err = readLine(br, scratch)
+	if err != nil || over || string(line) != "next\n" {
+		t.Fatalf("second: %q over=%v err=%v", line, over, err)
 	}
 }

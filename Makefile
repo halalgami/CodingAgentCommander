@@ -14,6 +14,17 @@ ifeq ($(HOST_OS),Darwin)
 # Scoped to macOS: UniformTypeIdentifiers is an Apple framework, and handing
 # -framework to the MinGW or GNU linker fails the build outright.
 export CGO_LDFLAGS := -framework UniformTypeIdentifiers
+# Link against Xcode's SDK when Xcode is installed. On 2026-11-29 the Command
+# Line Tools SDK (macOS 27.2) broke cgo links outright ("unknown architecture
+# arm64e.x1-macos ... tapi error: malformed file") for both `wails build` and
+# `go test`, even with xcode-select pointing at Xcode. An SDKROOT already set
+# by the caller wins.
+XCODE_SDK := /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
+ifeq ($(origin SDKROOT),undefined)
+ifneq ($(wildcard $(XCODE_SDK)),)
+export SDKROOT := $(XCODE_SDK)
+endif
+endif
 endif
 
 ifeq ($(HOST_OS),windows)
@@ -98,7 +109,15 @@ release: dist
 
 # Build and install into /Applications as Commander.app. ditto preserves
 # bundle structure/xattrs (plain cp can mangle .app bundles).
-install: build
+# Replacing the bundle under a running Commander leaves that process running
+# from deleted files until it quits; on 2026-11-29 that quit hung and needed a
+# Force Quit. Quit Commander (Cmd-Q) first. The check runs before the build so
+# a refusal costs nothing.
+install:
+	@if pgrep -f '/Applications/Commander.app/Contents/MacOS/' >/dev/null; then \
+		echo "Commander is running. Quit it (Cmd-Q), then run make install again." >&2; exit 1; \
+	fi
+	$(MAKE) build
 	rm -rf /Applications/Commander.app
 	ditto build/bin/commander-gui.app /Applications/Commander.app
 	@echo "Installed /Applications/Commander.app"

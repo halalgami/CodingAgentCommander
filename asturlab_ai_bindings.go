@@ -28,6 +28,11 @@ type aiState struct {
 	runner   askai.Runner // nil → askai.Claude{}
 	briefing bool         // a briefing call is in flight
 	asking   bool         // an ask call is in flight
+	// root parents every model call — these and the doc helper's. Wails never
+	// cancels its startup context, so app quit cancels this one instead
+	// (shutdown step "ai calls").
+	root context.Context
+	stop context.CancelFunc
 }
 
 func (a *App) aiRunner() askai.Runner {
@@ -46,11 +51,37 @@ func (a *App) aiModel() string {
 	return "haiku"
 }
 
-func aiCtx(a *App) context.Context {
-	if a.ctx != nil {
-		return a.ctx
+// aiRoot returns the context every model call derives from, creating it on
+// first use.
+func (a *App) aiRoot() context.Context {
+	a.ai.mu.Lock()
+	defer a.ai.mu.Unlock()
+	if a.ai.root == nil {
+		a.ai.root, a.ai.stop = context.WithCancel(context.Background())
 	}
-	return context.Background()
+	return a.ai.root
+}
+
+// aiCancelAll cancels every running model call and any started later. It only
+// cancels: it never waits for a call to end, so quit cannot block on it.
+func (a *App) aiCancelAll() {
+	a.aiRoot()
+	a.ai.mu.Lock()
+	stop := a.ai.stop
+	a.ai.mu.Unlock()
+	stop()
+}
+
+// errAIQuitting refuses a model call clicked after quit began.
+var errAIQuitting = errors.New("Commander is quitting")
+
+// aiRunError is the text for a failed model call: a call killed by quit says
+// so rather than showing the runner's kill message.
+func aiRunError(ctx context.Context, err error) string {
+	if ctx.Err() != nil {
+		return errAIQuitting.Error()
+	}
+	return err.Error()
 }
 
 // ---- weekly briefing ----
@@ -215,6 +246,11 @@ func (a *App) RunBriefing() BriefingView {
 	if v.Locked || v.Running {
 		return v
 	}
+	ctx := a.aiRoot()
+	if ctx.Err() != nil {
+		v.Error = errAIQuitting.Error()
+		return v
+	}
 	a.ai.mu.Lock()
 	if a.ai.briefing {
 		a.ai.mu.Unlock()
@@ -228,9 +264,9 @@ func (a *App) RunBriefing() BriefingView {
 	from, to := briefWeek(time.Now())
 	facts, _ := json.Marshal(briefFacts(a.engine(), from, to))
 	model := a.aiModel()
-	raw, err := a.aiRunner().Run(aiCtx(a), model, briefPrompt+string(facts), briefSchema)
+	raw, err := a.aiRunner().Run(ctx, model, briefPrompt+string(facts), briefSchema)
 	if err != nil {
-		v.Error = err.Error()
+		v.Error = aiRunError(ctx, err)
 		return v
 	}
 	var b Brief
@@ -342,6 +378,11 @@ func (a *App) AskStats(question string) AskView {
 		v.Error = "keep the question under 500 characters"
 		return v
 	}
+	ctx := a.aiRoot()
+	if ctx.Err() != nil {
+		v.Error = errAIQuitting.Error()
+		return v
+	}
 	a.ai.mu.Lock()
 	if a.ai.asking {
 		a.ai.mu.Unlock()
@@ -370,9 +411,9 @@ func (a *App) AskStats(question string) AskView {
 	ctxInfo.Models = topRows(e, stats.Query{GroupBy: "model", Metric: "tokens"}, 20, false)
 	in1, _ := json.Marshal(ctxInfo)
 	model, run := a.aiModel(), a.aiRunner()
-	raw, err := run.Run(aiCtx(a), model, askPrompt1+"\nCONTEXT:\n"+string(in1), askSchema1)
+	raw, err := run.Run(ctx, model, askPrompt1+"\nCONTEXT:\n"+string(in1), askSchema1)
 	if err != nil {
-		v.Error = err.Error()
+		v.Error = aiRunError(ctx, err)
 		return v
 	}
 	var plan struct {
@@ -401,9 +442,13 @@ func (a *App) AskStats(question string) AskView {
 		Queries  []stats.Query  `json:"queries"`
 		Results  []stats.Result `json:"results"`
 	}{question, v.Queries, v.Results})
-	raw, err = run.Run(aiCtx(a), model, askPrompt2+"\nDATA:\n"+string(in2), askSchema2)
+	if ctx.Err() != nil { // quit began during the first call or the queries
+		v.Error = errAIQuitting.Error()
+		return v
+	}
+	raw, err = run.Run(ctx, model, askPrompt2+"\nDATA:\n"+string(in2), askSchema2)
 	if err != nil {
-		v.Error = err.Error()
+		v.Error = aiRunError(ctx, err)
 		return v
 	}
 	var ans struct {

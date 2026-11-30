@@ -16,27 +16,27 @@ const DOC_CSS = `
   :root { color-scheme: dark; }
   body {
     margin: 0; padding: 16px 18px 48px;
-    background: #14161a; color: #e6e6e6;
+    background: var(--doc-bg, #14161a); color: var(--doc-fg, #e6e6e6);
     font: 14px/1.65 -apple-system, "Segoe UI", system-ui, sans-serif;
     word-wrap: break-word;
   }
   h1, h2, h3, h4 { line-height: 1.25; margin: 1.4em 0 0.6em; }
   h1 { font-size: 1.5em; } h2 { font-size: 1.25em; } h3 { font-size: 1.1em; }
-  h1, h2 { border-bottom: 1px solid #2a2e35; padding-bottom: 0.3em; }
+  h1, h2 { border-bottom: 1px solid var(--doc-border, #2a2e35); padding-bottom: 0.3em; }
   code, pre { font-family: ui-monospace, "JetBrains Mono", monospace; font-size: 0.9em; }
-  code { background: #1d2026; padding: 0.15em 0.35em; border-radius: 3px; }
-  pre { background: #1d2026; padding: 12px; border-radius: 6px; overflow-x: auto; }
+  code { background: var(--doc-code, #1d2026); padding: 0.15em 0.35em; border-radius: 3px; }
+  pre { background: var(--doc-code, #1d2026); padding: 12px; border-radius: 6px; overflow-x: auto; }
   pre code { background: none; padding: 0; }
-  blockquote { margin: 1em 0; padding: 0 1em; border-left: 3px solid #2a2e35; color: #a9b0ba; }
+  blockquote { margin: 1em 0; padding: 0 1em; border-left: 3px solid var(--doc-border, #2a2e35); color: var(--doc-dim, #a9b0ba); }
   table { border-collapse: collapse; display: block; overflow-x: auto; }
-  th, td { border: 1px solid #2a2e35; padding: 6px 10px; }
-  hr { border: 0; border-top: 1px solid #2a2e35; }
+  th, td { border: 1px solid var(--doc-border, #2a2e35); padding: 6px 10px; }
+  hr { border: 0; border-top: 1px solid var(--doc-border, #2a2e35); }
   input[type="checkbox"] { margin-right: 6px; }
   /* Go keeps the anchor element and drops every href, so these are visible but
-     inert: underlined to show something WAS linked, in the body colour and
-     with a default cursor so they do not invite a click that cannot happen.
+     inert: underlined to show something WAS linked, in the accent colour when
+     the theme supplies one (else the body colour) and with a default cursor so they do not invite a click that cannot happen.
      The drawer's link list is where the targets actually live. */
-  a { color: inherit; text-decoration: underline dotted; text-underline-offset: 2px; cursor: default; }
+  a { color: var(--doc-accent, inherit); text-decoration: underline dotted; text-underline-offset: 2px; cursor: default; }
   .chroma { background: none; }
 `;
 
@@ -44,11 +44,16 @@ const DOC_CSS = `
 // The CSP is layer two: no network of any kind, so no remote image can act as
 // a read receipt and no script has a source to load from. extraCSS is the
 // highlighting stylesheet Go generated from a static theme.
-export function docSrcdoc(bodyHTML, extraCSS) {
+export function docSrcdoc(bodyHTML, extraCSS, vars) {
+  const v = vars ?? {};
+  const names = ["bg", "fg", "dim", "border", "code", "accent"];
+  const safe = /^[#a-z0-9(),.%\s\/-]+$/i;
+  const decl = names.filter((k) => typeof v[k] === "string" && safe.test(v[k])).map((k) => `--doc-${k}: ${v[k]};`).join(" ");
+  const root = decl ? `:root { ${decl} }` : "";
   return '<!doctype html><html><head><meta charset="utf-8">' +
     '<meta http-equiv="Content-Security-Policy" ' +
     `content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">` +
-    `<style>${DOC_CSS}${extraCSS ?? ""}</style></head><body>${bodyHTML}</body></html>`;
+    `<style>${root}${DOC_CSS}${extraCSS ?? ""}</style></head><body>${bodyHTML}</body></html>`;
 }
 
 // pickDocRoot chooses the one project whose documents are listed: the selected
@@ -128,4 +133,87 @@ export function resolveDocRel(fromRel, href) {
     out.push(seg);
   }
   return out.length ? out.join("/") : null;
+}
+
+// Library groups, in display order. The type strings come from Go's DocEntry.type.
+export const DOC_TYPE_GROUPS = [
+  ["spec", "Specs"], ["plan", "Plans"], ["state", "Project state"],
+  ["agent", "Agent instructions"], ["guide", "Guides"], ["data", "Data & config"],
+  ["other", "Other"],
+];
+
+export function groupDocs(entries) {
+  const rows = Array.isArray(entries) ? entries : [];
+  const out = [];
+  for (const [type, label] of DOC_TYPE_GROUPS) {
+    const es = rows.filter((e) => e.type === type);
+    if (es.length) out.push({ type, label, entries: es });
+  }
+  return out;
+}
+
+// pinned follows pin order; recent is everything else in the given (newest
+// first) order. Pins naming a doc no longer listed are skipped.
+export function recentDocs(entries, pinnedRels) {
+  const rows = Array.isArray(entries) ? entries : [];
+  const byRel = new Map(rows.map((e) => [e.rel, e]));
+  const pinned = [];
+  const seen = new Set();
+  for (const r of pinnedRels ?? []) {
+    const e = byRel.get(r);
+    if (e && !seen.has(r)) { pinned.push(e); seen.add(r); }
+  }
+  return { pinned, recent: rows.filter((e) => !seen.has(e.rel)) };
+}
+
+// Whether the "This session" tab lists rel: the entries Go flagged
+// sinceStart, or every entry when none are (DocList's fallback-to-all).
+export function sessionTabLists(entries, rel) {
+  const rows = Array.isArray(entries) ? entries : [];
+  const since = rows.filter((e) => e.sinceStart);
+  return (since.length ? since : rows).some((e) => e.rel === rel);
+}
+
+export function togglePin(pinsByRoot, root, rel) {
+  const cur = (pinsByRoot ?? {})[root] ?? [];
+  const next = cur.includes(rel) ? cur.filter((r) => r !== rel) : [...cur, rel];
+  return { ...pinsByRoot, [root]: next };
+}
+
+function idVersion(id) {
+  // Date stamps (6+ digit runs, e.g. -20241022) are not versions.
+  return (String(id).replace(/\d{6,}/g, "").match(/\d+/g) ?? []).map(Number);
+}
+function cmpVersion(a, b) {
+  const n = Math.max(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+// Helper model chain: saved, else newest native haiku, else first native,
+// else first model, else nothing. models is the app.catalog shape.
+export function pickHelperModel(models, savedId) {
+  const ms = Array.isArray(models) ? models : [];
+  if (savedId && ms.some((m) => m.id === savedId)) return { id: savedId, note: "" };
+  const note = savedId ? "Saved model no longer configured" : "";
+  const native = ms.filter((m) => !m.routed);
+  let best = null;
+  for (const m of native) {
+    if (!String(m.id).includes("haiku")) continue;
+    if (!best || cmpVersion(idVersion(m.id), idVersion(best.id)) > 0) best = m;
+  }
+  const pick = best ?? native[0] ?? ms[0];
+  if (!pick) return { id: "", note: "Add a model in Settings" };
+  return { id: pick.id, note };
+}
+
+export function helperProviders(models) {
+  return [...new Set((Array.isArray(models) ? models : []).map((m) => m.provider))];
+}
+
+export function helperModelsFor(models, provider) {
+  return (Array.isArray(models) ? models : []).filter((m) => m.provider === provider);
 }

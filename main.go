@@ -23,6 +23,7 @@ var (
 )
 
 func main() {
+	captureStderr()   // first: a crash anywhere after this leaves a trace in stderr.log
 	ensureLoginPATH() // must run before anything shells out (tmux/claude/litellm)
 
 	// Create an instance of the app structure
