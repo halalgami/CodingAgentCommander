@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -172,7 +173,8 @@ func newMCPRig(t *testing.T) *mcpRig {
 	if !ok || env["MCP_TOOL_TIMEOUT"] == "" || args[0] != "--mcp-config" || args[2] != "--append-system-prompt" {
 		t.Fatalf("prepareLaunch %v %v %v", args, env, ok)
 	}
-	if fi, err := os.Stat(args[1]); err != nil || fi.Mode().Perm() != 0o600 {
+	// Windows reports 0666 whatever was asked; there the file just has to exist.
+	if fi, err := os.Stat(args[1]); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 		t.Fatalf("config file %v %v", fi, err)
 	}
 	var cfg struct {
