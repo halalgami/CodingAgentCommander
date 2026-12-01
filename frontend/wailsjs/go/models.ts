@@ -2586,6 +2586,7 @@ export namespace main {
 	    windowID: string;
 	    name: string;
 	    model: string;
+	    warning?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new SessionInfo(source);
@@ -2596,6 +2597,7 @@ export namespace main {
 	        this.windowID = source["windowID"];
 	        this.name = source["name"];
 	        this.model = source["model"];
+	        this.warning = source["warning"];
 	    }
 	}
 	

@@ -1,0 +1,110 @@
+{
+ "source": "LiteLLM 1.83.9 proxy (the pinned runtime), POST /v1/messages, recorded 2026-12-01",
+ "cases": [
+  {
+   "name": "oa-auth",
+   "note": "fake upstream: OpenAI-style error",
+   "status": 401,
+   "body": "{\"error\":{\"message\":\"litellm.AuthenticationError: AuthenticationError: OpenAIException - {\\\"error\\\": {\\\"message\\\": \\\"Incorrect API key provided: sk-bad.\\\", \\\"type\\\": \\\"invalid_request_error\\\", \\\"code\\\": \\\"invalid_api_key\\\"}}. Received Model Group=oa-auth\\nAvailable Model Group Fallbacks=None\",\"type\":null,\"param\":null,\"code\":\"401\"}}",
+   "want": "auth"
+  },
+  {
+   "name": "oa-nomodel",
+   "note": "fake upstream: OpenAI-style error",
+   "status": 404,
+   "body": "{\"error\":{\"message\":\"litellm.NotFoundError: OpenAIException - {\\\"error\\\": {\\\"message\\\": \\\"The model `nomodel` does not exist or you do not have access to it.\\\", \\\"type\\\": \\\"invalid_request_error\\\", \\\"code\\\": \\\"model_not_found\\\"}}. Received Model Group=oa-nomodel\\nAvailable Model Group Fallbacks=None\",\"type\":null,\"param\":null,\"code\":\"404\"}}",
+   "want": "no_model"
+  },
+  {
+   "name": "oa-quota429",
+   "note": "fake upstream: OpenAI-style error",
+   "status": 429,
+   "body": "{\"error\":{\"message\":\"litellm.RateLimitError: RateLimitError: OpenAIException - {\\\"error\\\": {\\\"message\\\": \\\"You exceeded your current quota, please check your plan and billing details.\\\", \\\"type\\\": \\\"insufficient_quota\\\", \\\"code\\\": \\\"insufficient_quota\\\"}}. Received Model Group=oa-quota429\\nAvailable Model Group Fallbacks=None\",\"type\":\"throttling_error\",\"param\":null,\"code\":\"429\"}}",
+   "want": "billing"
+  },
+  {
+   "name": "oa-pay402",
+   "note": "fake upstream: OpenAI-style error",
+   "status": 402,
+   "body": "{\"error\":{\"message\":\"litellm.APIError: APIError: OpenAIException - {\\\"error\\\": {\\\"message\\\": \\\"Insufficient balance. Add credits to continue.\\\", \\\"type\\\": \\\"payment_required\\\"}}. Received Model Group=oa-pay402\\nAvailable Model Group Fallbacks=None\",\"type\":null,\"param\":null,\"code\":\"402\"}}",
+   "want": "billing"
+  },
+  {
+   "name": "oa-rate429",
+   "note": "fake upstream: OpenAI-style error",
+   "status": 429,
+   "body": "{\"error\":{\"message\":\"litellm.RateLimitError: RateLimitError: OpenAIException - {\\\"error\\\": {\\\"message\\\": \\\"Rate limit reached for requests per min. Please try again in 20s.\\\", \\\"type\\\": \\\"requests\\\", \\\"code\\\": \\\"rate_limit_exceeded\\\"}}. Received Model Group=oa-rate429\\nAvailable Model Group Fallbacks=None\",\"type\":\"throttling_error\",\"param\":null,\"code\":\"429\"}}",
+   "want": "unsure"
+  },
+  {
+   "name": "oa-forbid403",
+   "note": "fake upstream: OpenAI-style error",
+   "status": 403,
+   "body": "{\"error\":{\"message\":\"litellm.APIError: APIError: OpenAIException - {\\\"error\\\": {\\\"message\\\": \\\"You do not have access to this model.\\\", \\\"type\\\": \\\"permission_error\\\"}}. Received Model Group=oa-forbid403\\nAvailable Model Group Fallbacks=None\",\"type\":null,\"param\":null,\"code\":\"403\"}}",
+   "want": "no_model"
+  },
+  {
+   "name": "oa-boom500",
+   "note": "fake upstream: OpenAI-style error",
+   "status": 500,
+   "body": "{\"error\":{\"message\":\"litellm.InternalServerError: InternalServerError: OpenAIException - {\\\"error\\\": {\\\"message\\\": \\\"Internal server error\\\", \\\"type\\\": \\\"server_error\\\"}}. Received Model Group=oa-boom500\\nAvailable Model Group Fallbacks=None\",\"type\":null,\"param\":null,\"code\":\"500\"}}",
+   "want": "unsure"
+  },
+  {
+   "name": "olla-auth",
+   "note": "fake upstream: Ollama-style error",
+   "status": 500,
+   "body": "{\"error\":{\"message\":\"litellm.APIConnectionError: Ollama_chatException - {\\\"error\\\": \\\"unauthorized\\\"}. Received Model Group=olla-auth\\nAvailable Model Group Fallbacks=None\",\"type\":null,\"param\":null,\"code\":\"500\"}}",
+   "want": "auth"
+  },
+  {
+   "name": "olla-nomodel",
+   "note": "fake upstream: Ollama-style error",
+   "status": 500,
+   "body": "{\"error\":{\"message\":\"litellm.APIConnectionError: Ollama_chatException - {\\\"error\\\": \\\"model 'olla-nomodel' not found\\\"}. Received Model Group=olla-nomodel\\nAvailable Model Group Fallbacks=None\",\"type\":null,\"param\":null,\"code\":\"500\"}}",
+   "want": "no_model"
+  },
+  {
+   "name": "olla-sub",
+   "note": "fake upstream: Ollama-style error",
+   "status": 500,
+   "body": "{\"error\":{\"message\":\"litellm.APIConnectionError: Ollama_chatException - {\\\"error\\\": \\\"this model requires a subscription, upgrade for access: https://ollama.com/upgrade\\\"}. Received Model Group=olla-sub\\nAvailable Model Group Fallbacks=None\",\"type\":null,\"param\":null,\"code\":\"500\"}}",
+   "want": "no_model"
+  },
+  {
+   "name": "olla-limit",
+   "note": "fake upstream: Ollama-style error",
+   "status": 500,
+   "body": "{\"error\":{\"message\":\"litellm.APIConnectionError: Ollama_chatException - {\\\"error\\\": \\\"you've reached your weekly usage limit, please upgrade to continue\\\"}. Received Model Group=olla-limit\\nAvailable Model Group Fallbacks=None\",\"type\":null,\"param\":null,\"code\":\"500\"}}",
+   "want": "billing"
+  },
+  {
+   "name": "real-ollama-badkey",
+   "note": "real https://ollama.com with an invalid key",
+   "status": 500,
+   "body": "{\"error\":{\"message\":\"litellm.APIConnectionError: Ollama_chatException - {\\\"error\\\":\\\"Unauthorized\\\"}\\n. Received Model Group=real-ollama-badkey\\nAvailable Model Group Fallbacks=None\",\"type\":null,\"param\":null,\"code\":\"500\"}}",
+   "want": "auth"
+  },
+  {
+   "name": "dead-port",
+   "note": "openai-compatible api_base on a closed port",
+   "status": 500,
+   "body": "{\"error\":{\"message\":\"litellm.InternalServerError: InternalServerError: OpenAIException - Cannot connect to host 127.0.0.1:9 ssl:<ssl.SSLContext object at 0x0> [Connect call failed ('127.0.0.1', 9)]. Received Model Group=dead-port\\nAvailable Model Group Fallbacks=None\",\"type\":null,\"param\":null,\"code\":\"500\"}}",
+   "want": "unreachable"
+  },
+  {
+   "name": "dead-dns",
+   "note": "api_base host that does not resolve (macOS resolver text)",
+   "status": 500,
+   "body": "{\"error\":{\"message\":\"litellm.InternalServerError: InternalServerError: OpenAIException - Cannot connect to host no-such-host.invalid:443 ssl:<ssl.SSLContext object at 0x0> [nodename nor servname provided, or not known]. Received Model Group=dead-dns\\nAvailable Model Group Fallbacks=None\",\"type\":null,\"param\":null,\"code\":\"500\"}}",
+   "want": "unreachable"
+  },
+  {
+   "name": "dead-ollama",
+   "note": "ollama_chat api_base on a closed port",
+   "status": 500,
+   "body": "{\"error\":{\"message\":\"litellm.APIConnectionError: Ollama_chatException - Cannot connect to host 127.0.0.1:9 ssl:<ssl.SSLContext object at 0x0> [Connect call failed ('127.0.0.1', 9)]. Received Model Group=dead-ollama\\nAvailable Model Group Fallbacks=None\",\"type\":null,\"param\":null,\"code\":\"500\"}}",
+   "want": "unreachable"
+  }
+ ]
+}

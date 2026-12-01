@@ -455,7 +455,7 @@ func TestLaunchAndSwapFailuresReportError(t *testing.T) {
 			t.Fatal(err)
 		}
 		a.host = &captureHost{}
-		if _, err := a.LaunchSession("/tmp/p", "no-such-model", false); err == nil {
+		if _, err := a.LaunchSession("/tmp/p", "no-such-model", false, false); err == nil {
 			t.Fatal("expected an error for an unknown model")
 		}
 		if countErrors(fe) != 1 {
@@ -472,7 +472,7 @@ func TestLaunchAndSwapFailuresReportError(t *testing.T) {
 		}
 		a.host = &captureHost{}
 		a.sessions = map[string]*sessionRec{"@1": {Name: "s", Cwd: "/tmp/z", Status: "active"}}
-		if _, err := a.SwapModel("@1", "no-such-model"); err == nil {
+		if _, err := a.SwapModel("@1", "no-such-model", false); err == nil {
 			t.Fatal("expected an error for an unknown model")
 		}
 		if countErrors(fe) != 1 {
@@ -493,7 +493,7 @@ func TestLaunchAndSwapFailuresReportError(t *testing.T) {
 			t.Fatal(err)
 		}
 		a.host = &captureHost{launchErr: fmt.Errorf("tmux is unavailable")}
-		if _, err := a.LaunchSession("/tmp/p", "claude-opus-4-8", false); err == nil {
+		if _, err := a.LaunchSession("/tmp/p", "claude-opus-4-8", false, false); err == nil {
 			t.Fatal("expected startSession's Launch failure to propagate out of LaunchSession")
 		}
 		if countErrors(fe) != 1 {
@@ -519,7 +519,7 @@ func TestLaunchAndSwapFailuresReportError(t *testing.T) {
 		// fails — the exact "conversation preserved" case the wrapped error
 		// message describes.
 		ch.launchErr = fmt.Errorf("tmux is unavailable")
-		if _, err := a.SwapModel("@1", "claude-opus-4-8"); err == nil {
+		if _, err := a.SwapModel("@1", "claude-opus-4-8", false); err == nil {
 			t.Fatal("expected the post-kill relaunch failure to propagate")
 		}
 		if len(ch.killed) != 1 || ch.killed[0] != "@1" {

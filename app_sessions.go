@@ -1,0 +1,566 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/halalgami/CodingAgentCommander/internal/config"
+	"github.com/halalgami/CodingAgentCommander/internal/hookmgr"
+	"github.com/halalgami/CodingAgentCommander/internal/launch"
+	"github.com/halalgami/CodingAgentCommander/internal/sidebar"
+	"github.com/halalgami/CodingAgentCommander/internal/tmux"
+	"github.com/halalgami/CodingAgentCommander/internal/transcripts"
+	"github.com/halalgami/CodingAgentCommander/internal/winstate"
+)
+
+// SessionInfo describes a launched session for the sidebar.
+type SessionInfo struct {
+	WindowID string `json:"windowID"`
+	Name     string `json:"name"`
+	Model    string `json:"model"`
+	// Warning is set when a routed model's pre-launch check could not confirm
+	// the model works but did not find it broken (see preflight).
+	Warning string `json:"warning,omitempty"`
+}
+
+// statEntry is a cached transcript parse. mod is the file's mtime when the
+// parse was taken; prog is how far into the file that parse got.
+//
+// The mtime alone was the whole cache, and it could not hit for the sessions
+// that matter: an ACTIVE session rewrites its transcript continuously, so the
+// mtime differs on every 5s poll and a multi-MB file was re-parsed in full each
+// tick. The cache worked only for sessions doing nothing. prog is what fixes
+// that — transcripts are append-only, so a changed mtime means "read the tail",
+// not "read it all again".
+type statEntry struct {
+	mod        int64
+	prog       transcripts.Progress
+	ctx, turns int
+}
+
+// sessionRec is the registry record for one launched session.
+type sessionRec struct {
+	Name, Cwd, Model, Provider              string
+	LaunchedAt                              time.Time
+	ClaudeSessionID, TranscriptPath, Status string
+	RemoteControl                           bool
+	// StatusSinceMs is the ms-epoch of the last Status TRANSITION, not the
+	// session start: a session launched 61 minutes ago that has been idle for
+	// 59 of them is not a marathon (§6.2). LastFinishMs and ErrorMs are
+	// per-session, so a background session finishing cannot drag the selected
+	// figure into "done" (§2.2 defect 10).
+	StatusSinceMs int64
+	LastFinishMs  int64
+	ErrorMs       int64
+	// AckMs is the ms-epoch the user last SELECTED (acknowledged) this
+	// session. It is display-only and deliberately independent of Status: the
+	// Stop hook fires on every assistant turn, so Status stays "finished" for
+	// the rest of the process's life, and SelectSession must never rewrite it
+	// (see its doc comment). legacyOverlayState instead compares AckMs against
+	// LastFinishMs so looking at a finished session clears the overlay's
+	// Awaiting reaction without touching session state — and a session that
+	// finishes AGAIN after being acknowledged (bumping LastFinishMs past
+	// AckMs) reasserts Awaiting rather than being muted forever.
+	AckMs int64
+	// AwaitingSession is non-empty while Claude Code shows a permission or
+	// question prompt in this session (a Notification hook): it holds the
+	// Claude session id that raised the prompt ("*" when the payload had none).
+	// Only that session's UserPromptSubmit/PreToolUse/PostToolUse/Stop clear
+	// it, so a sibling session in the same folder cannot clear it. Inserts are
+	// refused while it is set: pasted text could land in the prompt's answer
+	// UI. A relaunch or kill replaces/deletes the record, which clears it.
+	AwaitingSession string
+	// Tag is the random COMMANDER_TAG set in this window's environment at
+	// launch; the http Stop hook echoes it so /stop can tell exactly which
+	// window stopped. Empty for windows launched before this build.
+	Tag string
+	// PermMode is the permission_mode the session's hooks last reported
+	// ("bypassPermissions" refuses room_wait, rooms spec §10.4).
+	PermMode string
+}
+
+// SessionStats is the per-session card data.
+type SessionStats struct {
+	ContextTokens int `json:"contextTokens"`
+	// ContextWindow is the model's input window, so the card can render
+	// fullness ("45k / 1M") rather than a bare token count the user has no
+	// scale for. Always nonzero — ContextWindow() substitutes a fallback.
+	ContextWindow int    `json:"contextWindow"`
+	Band          string `json:"band"`
+	Turns         int    `json:"turns"`
+	Model         string `json:"model"`
+	Provider      string `json:"provider"`
+	UptimeSeconds int    `json:"uptimeSeconds"`
+	Status        string `json:"status"`
+	RemoteControl bool   `json:"remoteControl"`
+	Cwd           string `json:"cwd"`
+	SessionID     string `json:"sessionID"`
+	Title         string `json:"title"`
+	Activity      string `json:"activity"`
+	Tool          string `json:"tool"`
+	Target        string `json:"target"`
+	Summary       string `json:"summary"`
+	ActivitySince int64  `json:"activitySince"`
+	Unread        bool   `json:"unread"`
+	// Hotspot: the current tool is working on a file flagged as a hotspot.
+	Hotspot bool `json:"hotspot"`
+	// AutoContinues counts auto-continue nudges on the current prompt.
+	AutoContinues int `json:"autoContinues"`
+	// Listening is the room thread a room_wait is open on (rooms §11).
+	Listening string `json:"listening,omitempty"`
+}
+
+// reconcileWindows lists the live tmux windows (helper so startup reconciles
+// before the frontend's first ListSessions call).
+func (a *App) reconcileWindows() []tmux.WindowState {
+	ws, _ := a.host.List(a.cfg.TmuxSession)
+	return ws
+}
+
+// startSession creates a session window for model m in folder, running claude
+// with extraArgs (nil = fresh; []string{"--resume", id} = resume), records it in
+// the registry, and sets a.current. Native vs routed env handled here.
+func (a *App) startSession(folder string, m config.Model, extraArgs []string) (SessionInfo, error) {
+	var env map[string]string
+	var err error
+	if m.IsRouted() {
+		if ok, ref := modelReady(m); !ok {
+			return SessionInfo{}, fmt.Errorf("model %q needs key: set %s in Providers", m.ID, ref)
+		}
+		if err = a.routerUp(); err != nil {
+			return SessionInfo{}, err
+		}
+		env, err = launch.RoutedEnv(m, a.router.Port, a.masterKey)
+	} else {
+		env, err = launch.Env(m)
+	}
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	// Window name = project folder, so cards are tellable apart; the model
+	// already shows on the card's badge (and via @commander_model for swap).
+	name := filepath.Base(folder)
+	if name == "." || name == string(filepath.Separator) || name == "" {
+		name = m.Label
+		if name == "" {
+			name = m.ID
+		}
+	}
+	tag := randomHex(8)
+	env[hookmgr.TagEnv] = tag
+	// Options first; anything after "--" (a first prompt) stays last.
+	opts, rest := extraArgs, []string(nil)
+	for i, x := range extraArgs {
+		if x == "--" {
+			opts, rest = extraArgs[:i], extraArgs[i:]
+			break
+		}
+	}
+	cmd := append(append([]string{}, launch.Command()...), opts...)
+	// A folder with an open room: room tools (MCP) and the room brief (§10.1).
+	if g := a.ra(); g != nil {
+		if args, renv, ok := g.prepareLaunch(folder, tag); ok {
+			cmd = append(cmd, args...)
+			for k, v := range renv {
+				env[k] = v
+			}
+		}
+	}
+	sid := resumeID(extraArgs)
+	if sid == "" {
+		sid = newSessionID()
+		cmd = append(cmd, "--session-id", sid)
+	}
+	cmd = append(cmd, rest...)
+	w, err := a.host.Launch(tmux.LaunchSpec{
+		SessionName: a.cfg.TmuxSession, WindowName: name, Dir: folder, Env: env, Command: cmd,
+		// Every variable Commander can set, not just this launch's: a native
+		// launch sets only ANTHROPIC_MODEL, and would otherwise inherit the
+		// proxy vars a routed launch left on the session.
+		ClearEnv: append(launch.EnvKeys(), "MCP_TOOL_TIMEOUT"),
+	})
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	// A launch is authoritative for this window id, overwriting whatever an
+	// earlier window with the same id left behind.
+	if serr := a.windows.Set(w.ID, winstate.Record{Model: m.ID, SessionID: sid, Tag: tag}); serr != nil {
+		a.reportError(fmt.Sprintf("could not record the model for %s: %v", name, serr))
+	}
+	a.mu.Lock()
+	a.sessions[w.ID] = &sessionRec{
+		Name: name, Cwd: folder, Model: m.ID, Provider: m.Provider, LaunchedAt: a.now(), Status: "active",
+		StatusSinceMs: a.now().UnixMilli(), ClaudeSessionID: sid, Tag: tag,
+	}
+	a.current = w.ID
+	a.mu.Unlock()
+	a.ledger.watch(folder, sid)
+	return SessionInfo{WindowID: w.ID, Name: w.Name, Model: m.ID}, nil
+}
+
+// LaunchSession launches a session; remoteControl additionally enables Remote
+// Control at claude startup (native Anthropic sessions only). A routed model is
+// probed first (preflight) unless skipCheck — the frontend's "Launch anyway".
+func (a *App) LaunchSession(folder, modelID string, remoteControl, skipCheck bool) (SessionInfo, error) {
+	return a.launchWith(folder, modelID, remoteControl, skipCheck, nil)
+}
+
+// launchWith is LaunchSession with extra claude arguments in front (resume
+// passes --resume <id>).
+func (a *App) launchWith(folder, modelID string, remoteControl, skipCheck bool, extra []string) (SessionInfo, error) {
+	m, ok := a.modelByID(modelID)
+	if !ok {
+		err := fmt.Errorf("unknown model %q", modelID)
+		a.reportError(err.Error())
+		return SessionInfo{}, err
+	}
+	if remoteControl {
+		if m.IsRouted() {
+			err := fmt.Errorf("remote control needs a native Anthropic session")
+			a.reportError(err.Error())
+			return SessionInfo{}, err
+		}
+		name := m.Label
+		if name == "" {
+			name = m.ID
+		}
+		extra = append(extra, "--remote-control", name)
+	}
+	warning, err := a.checkRouted(m, skipCheck)
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	s, err := a.startSession(folder, m, extra)
+	if err != nil {
+		a.reportError(fmt.Sprintf("could not launch %s: %v", filepath.Base(folder), err))
+		return s, err
+	}
+	s.Warning = warning
+	if remoteControl {
+		a.mu.Lock()
+		if rec := a.sessions[s.WindowID]; rec != nil {
+			rec.RemoteControl = true
+		}
+		a.mu.Unlock()
+		_ = a.windows.Update(s.WindowID, func(r *winstate.Record) { r.RemoteControl = true })
+	}
+	// err is guaranteed nil here: the only earlier assignment to it returns
+	// on failure above, so an `if err == nil` guard here would always be true.
+	a.recordProjectOpen(folder, modelID) // remember this project for the history
+	a.pushCompanion()                    // overlay reacts to a new running session
+	return s, nil
+}
+
+// EnableRemoteControl types /remote-control into a native session so it can be
+// continued from the Claude mobile app / claude.ai/code. If claude is mid-turn
+// the command queues at the input line until the prompt returns — harmless.
+// Routed sessions are rejected: Remote Control hard-fails when
+// ANTHROPIC_BASE_URL is overridden to a proxy (claude-code v2.1.196+).
+func (a *App) EnableRemoteControl(windowID string) error {
+	a.mu.Lock()
+	rec, ok := a.sessions[windowID]
+	if !ok {
+		a.mu.Unlock()
+		return fmt.Errorf("unknown session %q", windowID)
+	}
+	provider, name := rec.Provider, rec.Name
+	a.mu.Unlock()
+	if provider != config.ProviderAnthropic {
+		return fmt.Errorf("remote control needs a native Anthropic session (this one routes via %s)", provider)
+	}
+	if err := a.host.SendKeys(windowID, "/remote-control "+name); err != nil {
+		return err
+	}
+	_ = a.windows.Update(windowID, func(r *winstate.Record) { r.RemoteControl = true })
+	a.mu.Lock()
+	rec.RemoteControl = true
+	a.mu.Unlock()
+	return nil
+}
+
+// ListSessions returns the live windows of the commander tmux session.
+func (a *App) ListSessions() []SessionInfo {
+	ws, err := a.host.List(a.cfg.TmuxSession)
+	if err != nil {
+		// Not "every window is gone": reconciling an empty list here would
+		// prune winstate and wipe the user's sidebar arrangement on one
+		// transient failure. Skip this tick; the next poll retries.
+		return nil
+	}
+	a.reconcile(ws)
+	var out []SessionInfo
+	for _, w := range ws {
+		out = append(out, SessionInfo{WindowID: w.ID, Name: w.Name})
+	}
+	return out
+}
+
+// reconcile brings the in-memory registry in sync with the live tmux windows.
+// The tmux `commander` session survives app restarts but the registry does not,
+// so surviving windows would otherwise be unknown to SwapModel/SessionStats.
+// For each window missing from the registry it creates a record, recovering the
+// cwd from tmux and (best effort) the model from the window name (== model
+// label at launch). Add-only: never prunes, to avoid racing a just-launched
+// window that tmux hasn't listed yet.
+func (a *App) reconcile(ws []tmux.WindowState) {
+	// Forget windows that no longer exist. Ids are reused after a tmux server
+	// restart, so without this a brand-new @1 could inherit a dead window's
+	// model — and the file would grow for the life of the install.
+	live := make([]string, 0, len(ws))
+	for _, w := range ws {
+		live = append(live, w.ID)
+	}
+	if _, err := a.windows.Prune(live); err != nil {
+		a.reportError(fmt.Sprintf("could not prune window state: %v", err))
+	}
+	lw := make([]sidebar.Window, 0, len(ws))
+	for _, w := range ws {
+		lw = append(lw, sidebar.Window{ID: w.ID, Cwd: w.Cwd})
+	}
+	if _, err := a.sidebar.Merge(lw); err != nil {
+		a.reportError(fmt.Sprintf("could not save the sidebar layout: %v", err))
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, w := range ws {
+		if _, ok := a.sessions[w.ID]; ok {
+			continue
+		}
+		rec := &sessionRec{Name: w.Name, Cwd: w.Cwd, LaunchedAt: a.now(), Status: "active",
+			StatusSinceMs: a.now().UnixMilli()}
+		known, _ := a.windows.Get(w.ID)
+		// Prefer what was recorded at launch; fall back to the window name
+		// (== label at launch) for windows launched before this file existed.
+		for _, m := range a.cfg.Models {
+			if m.ID == known.Model || (known.Model == "" && (m.Label == w.Name || m.ID == w.Name)) {
+				rec.Model = m.ID
+				rec.Provider = m.Provider
+				break
+			}
+		}
+		rec.RemoteControl = known.RemoteControl
+		rec.ClaudeSessionID = known.SessionID
+		rec.Tag = known.Tag
+		a.sessions[w.ID] = rec
+		if known.SessionID != "" {
+			a.ledger.watch(w.Cwd, known.SessionID)
+		}
+	}
+}
+
+// SelectSession changes which session the single pane shows.
+//
+// It deliberately does NOT touch the session's Status. Status is "active" from
+// launch until the Stop hook — it means "not yet finished", not "doing
+// something" — so writing "active" here silently un-finished any session the
+// user clicked on, destroying the only record downstream consumers have
+// (§2.2 defect 9). The deck already clears its own finished flag in
+// stores.svelte.js select().
+func (a *App) SelectSession(windowID string) error {
+	a.mu.Lock()
+	a.current = windowID
+	sid := ""
+	if r := a.sessions[windowID]; r != nil {
+		r.AckMs = a.now().UnixMilli()
+		sid = r.ClaudeSessionID
+	}
+	a.mu.Unlock()
+	if sid != "" {
+		a.ledger.tracker.Ack(sid, a.now().UnixMilli())
+	}
+	return nil
+}
+
+// KillSession terminates a session and forgets it.
+func (a *App) KillSession(windowID string) error {
+	if err := a.host.Kill(a.cfg.TmuxSession, windowID); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	var cwd, sid string
+	if r := a.sessions[windowID]; r != nil {
+		cwd, sid = r.Cwd, r.ClaudeSessionID
+	}
+	a.dropAutoCont(windowID)
+	delete(a.sessions, windowID)
+	if a.current == windowID {
+		a.current = ""
+	}
+	a.mu.Unlock()
+	if sid != "" {
+		a.ledger.unwatch(cwd, sid)
+		a.ledger.tracker.Forget(sid) // gone now, not when it would have timed out
+	}
+	_ = a.windows.Delete(windowID)
+	a.pushCompanion()
+	return nil
+}
+
+// RenameSession renames a session's tmux window and registry name.
+func (a *App) RenameSession(windowID, name string) error {
+	if err := a.host.Rename(a.cfg.TmuxSession, windowID, name); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	if r := a.sessions[windowID]; r != nil {
+		r.Name = name
+	}
+	a.mu.Unlock()
+	return nil
+}
+
+// transcriptStats returns a transcript's context tokens and turn count.
+//
+// Unchanged mtime returns the cached numbers outright. A CHANGED mtime resumes
+// from where the last parse stopped rather than starting over: the stats poll
+// hits every session every 5s, and the sessions whose mtime keeps changing are
+// exactly the ones the user is watching, so "re-parse on change" meant the
+// active session paid full price forever. Measured on the largest transcript
+// here, that is ~36ms/19MB per tick against ~23µs/456B.
+//
+// transcripts.Scan handles the case where resuming is unsafe (a file that
+// shrank was rewritten, not appended to) by rescanning from zero.
+func (a *App) transcriptStats(path string) (int, int) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0, 0
+	}
+	mod := fi.ModTime().UnixNano()
+	a.statMu.Lock()
+	e, ok := a.statCache[path]
+	a.statMu.Unlock()
+	if ok && e.mod == mod {
+		return e.ctx, e.turns
+	}
+
+	prev := transcripts.Progress{}
+	if ok {
+		prev = e.prog
+	}
+	// Never hold statMu across the read: this is file I/O on the poll path, and
+	// a lock held across it would serialize every session behind the slowest.
+	prog, err := transcripts.Scan(path, prev)
+	if err != nil {
+		return e.ctx, e.turns // keep the last good answer rather than showing zeros
+	}
+	a.statMu.Lock()
+	if a.statCache == nil {
+		a.statCache = map[string]statEntry{}
+	}
+	a.statCache[path] = statEntry{mod: mod, prog: prog, ctx: prog.Ctx, turns: prog.Turns}
+	a.statMu.Unlock()
+	return prog.Ctx, prog.Turns
+}
+
+// SwapModel changes a session's model in place: it kills the window and
+// relaunches `claude --resume <id>` under the new model, same conversation.
+// Everything that can fail (routed key, router startup) is checked BEFORE the
+// old window is killed, so a failed swap never destroys the session.
+func (a *App) SwapModel(windowID, newModelID string, skipCheck bool) (SessionInfo, error) {
+	m, ok := a.modelByID(newModelID)
+	if !ok {
+		err := fmt.Errorf("unknown model %q", newModelID)
+		a.reportError(err.Error())
+		return SessionInfo{}, err
+	}
+	a.mu.Lock()
+	old := a.sessions[windowID]
+	if old == nil {
+		a.mu.Unlock()
+		return SessionInfo{}, fmt.Errorf("unknown session %q", windowID)
+	}
+	// Capture the fields while holding the lock; handleNotify writes this same
+	// *sessionRec under a.mu, so reading them unlocked would be a data race.
+	cwd, oldName, oldSID := old.Cwd, old.Name, old.ClaudeSessionID
+	oldRC := old.RemoteControl
+	a.mu.Unlock()
+
+	// Pre-flight (before killing): routed models need a key + a healthy router.
+	if m.IsRouted() {
+		if ok, ref := modelReady(m); !ok {
+			err := fmt.Errorf("model %q needs key: set %s in Providers", m.ID, ref)
+			a.reportError(err.Error())
+			return SessionInfo{}, err
+		}
+		if err := a.routerUp(); err != nil {
+			a.reportError(fmt.Sprintf("could not start the model router: %v", err))
+			return SessionInfo{}, err
+		}
+	}
+	warning, err := a.checkRouted(m, skipCheck)
+	if err != nil {
+		return SessionInfo{}, err
+	}
+
+	// Resolve the claude session id: registry, else newest transcript for cwd.
+	// A registry id with no transcript means the session was launched with
+	// --session-id but never prompted: there is nothing to resume.
+	sid := oldSID
+	neverPrompted := false
+	if sid != "" {
+		if _, err := os.Stat(a.ledger.transcriptPath(cwd, sid)); err != nil {
+			sid, neverPrompted = "", true
+		}
+	}
+	if sid == "" && !neverPrompted {
+		if _, _, path, err := transcripts.StatsForCwd(a.projectsRoot(), cwd); err == nil {
+			sid = strings.TrimSuffix(filepath.Base(path), ".jsonl")
+		}
+	}
+
+	// Kill the old window and forget it.
+	_ = a.host.Kill(a.cfg.TmuxSession, windowID)
+	a.mu.Lock()
+	a.dropAutoCont(windowID)
+	delete(a.sessions, windowID)
+	if a.current == windowID {
+		a.current = ""
+	}
+	a.mu.Unlock()
+
+	// Relaunch: resume the conversation if we have an id, else fresh.
+	var extra []string
+	if sid != "" {
+		extra = []string{"--resume", sid}
+	}
+	// Carry Remote Control across the swap when the target is native; routed
+	// targets can't bridge (RC refuses proxied BASE_URLs), so RC drops there.
+	carryRC := oldRC && !m.IsRouted()
+	if carryRC {
+		name := oldName
+		if name == "" {
+			name = m.Label
+		}
+		extra = append(extra, "--remote-control", name)
+	}
+	info, err := a.startSession(cwd, m, extra)
+	if err != nil {
+		// The old window is already gone, but the conversation is safe on disk.
+		werr := fmt.Errorf("swap relaunch failed (conversation preserved — relaunch %q to resume): %w", cwd, err)
+		a.reportError(werr.Error())
+		return SessionInfo{}, werr
+	}
+	// Preserve the user's display name.
+	if oldName != "" {
+		_ = a.host.Rename(a.cfg.TmuxSession, info.WindowID, oldName)
+		a.mu.Lock()
+		if r := a.sessions[info.WindowID]; r != nil {
+			r.Name = oldName
+		}
+		a.mu.Unlock()
+		info.Name = oldName
+	}
+	if carryRC {
+		a.mu.Lock()
+		if r := a.sessions[info.WindowID]; r != nil {
+			r.RemoteControl = true
+		}
+		a.mu.Unlock()
+		_ = a.windows.Update(info.WindowID, func(r *winstate.Record) { r.RemoteControl = true })
+	}
+	info.Warning = warning
+	return info, nil
+}

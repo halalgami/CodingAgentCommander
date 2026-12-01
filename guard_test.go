@@ -135,7 +135,7 @@ func TestKilledAndRelaunchedSessionsAreNotWaiting(t *testing.T) {
 	a.handleNotify(permissionPrompt(t, proj))
 
 	// Relaunch (swap) gives a fresh record under a new window id ("@sw" from captureHost).
-	if _, err := a.SwapModel("@2", "claude-sonnet-5"); err != nil {
+	if _, err := a.SwapModel("@2", "claude-sonnet-5", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.InsertPaths("@sw", []string{file}); err != nil || len(h.pasted) != 1 {

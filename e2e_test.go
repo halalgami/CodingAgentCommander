@@ -31,7 +31,7 @@ func TestE2ELaunchStreamsOverWS(t *testing.T) {
 	if len(models) == 0 {
 		t.Fatal("no native models")
 	}
-	s, err := a.LaunchSession(dir, models[0].ID, false)
+	s, err := a.LaunchSession(dir, models[0].ID, false, false)
 	if err != nil {
 		t.Fatalf("launch: %v", err)
 	}

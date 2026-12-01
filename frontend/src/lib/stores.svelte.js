@@ -20,6 +20,7 @@ import { prefs } from "./prefs.svelte.js";
 import { forget } from "./termbus.js";
 import { listSessionDocs } from "./projectdocs.js";
 import { computeFirstRunOfDay } from "./dayRollover.js";
+import { parsePreflight } from "./preflight.js";
 
 // How long a latched app-level error stays attributed to a session. Generic
 // on purpose — this file has a public-override copy, and a feature-named
@@ -42,6 +43,7 @@ export const app = $state({
   paletteOpen: false,
   docChanged: {},          // windowID -> count of docs changed since that session started (card badge)
   launchError: "",
+  preflight: null,         // null | blocked pre-launch check + how to retry — drives PreflightModal
   // LiteLLM first-run installer. null = closed; object = open, driving
   // LitellmRuntimeModal: { python, canInstall, running, log[], error, done }.
   litellmInstall: null,
@@ -317,22 +319,46 @@ export async function runPwshInstall() {
 }
 
 // resumeID, when set, continues that Claude Code conversation (claude --resume)
-// instead of starting a fresh one.
-export async function launch(resumeID = "") {
+// instead of starting a fresh one. skipCheck skips the routed-model pre-launch
+// check (PreflightModal's "Launch anyway").
+export async function launch(resumeID = "", skipCheck = false) {
+  if (typeof resumeID !== "string") resumeID = ""; // tolerate use as an event handler
   app.launchError = "";
   if (!app.folder.trim()) { app.launchError = "Pick a project folder first."; return; }
   try {
     const m = app.models.find((x) => x.id === app.selectedModel);
     const rc = !!(prefs.rcAutoEnable && m && !m.routed);
     const s = resumeID
-      ? await ResumeSession(app.folder, app.selectedModel, resumeID, rc)
-      : await LaunchSession(app.folder, app.selectedModel, rc);
+      ? await ResumeSession(app.folder, app.selectedModel, resumeID, rc, skipCheck === true)
+      : await LaunchSession(app.folder, app.selectedModel, rc, skipCheck === true);
     await refresh();
     app.sessionKey = s.windowID;
+    if (s.warning) toast(s.warning, "warn");
   } catch (e) {
+    const pf = parsePreflight(e);
+    if (pf) { app.preflight = { ...pf, action: "launch", folder: app.folder, resumeID }; return; }
     app.launchError = "" + e;
     maybeOfferLitellmInstall(e);
   }
+}
+
+// The pre-launch check blocked a launch or swap (PreflightModal). "Anyway"
+// repeats exactly what was blocked with the check skipped.
+export async function preflightAnyway() {
+  const p = app.preflight;
+  if (!p) return;
+  app.preflight = null;
+  if (p.action === "swap") return swapSession(p.windowID, p.modelID, true);
+  app.folder = p.folder;
+  app.selectedModel = p.modelID;
+  return launch(p.resumeID || "", true);
+}
+export function preflightOpenProviders() {
+  app.preflight = null;
+  app.drawer = "providers";
+}
+export function preflightCancel() {
+  app.preflight = null;
 }
 
 // ---- LiteLLM first-run runtime installer ----
@@ -466,13 +492,13 @@ export async function renameSession(windowID, name) {
   } catch (e) { toast("" + e, "error"); }
 }
 
-export async function swapSession(windowID, modelID) {
+export async function swapSession(windowID, modelID, skipCheck = false) {
   // RC survives native→native swaps (backend re-enables it); routed targets
   // can't bridge, so warn when the swap silently drops an active handoff.
   const hadRC = !!app.stats[windowID]?.remoteControl;
   const targetRouted = !!app.models.find((m) => m.id === modelID)?.routed;
   try {
-    const s = await SwapModel(windowID, modelID);
+    const s = await SwapModel(windowID, modelID, skipCheck === true);
     app.sessionKey = s.windowID + ":" + Date.now();
     await refresh();
     if (hadRC && targetRouted) {
@@ -480,7 +506,12 @@ export async function swapSession(windowID, modelID) {
     } else {
       toast(`Swapped to ${modelID}`);
     }
-  } catch (e) { toast("" + e, "error"); maybeOfferLitellmInstall(e); }
+    if (s.warning) toast(s.warning, "warn");
+  } catch (e) {
+    const pf = parsePreflight(e);
+    if (pf) { app.preflight = { ...pf, action: "swap", windowID }; return; }
+    toast("" + e, "error"); maybeOfferLitellmInstall(e);
+  }
 }
 
 // ---- config actions (drawers own their pending-input state; these throw so

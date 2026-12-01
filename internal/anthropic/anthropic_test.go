@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -184,5 +186,33 @@ func TestListModelsSurfacesHTTPError(t *testing.T) {
 	// so rather than reporting a bare status line.
 	if !strings.Contains(err.Error(), "rejected") {
 		t.Errorf("401 should name the credential as the problem, got %v", err)
+	}
+}
+
+func TestNewerOrdersByVersionThenTier(t *testing.T) {
+	ids := []string{
+		"claude-haiku-4-5", "claude-opus-4-8", "claude-sonnet-5", "claude-opus-5",
+		"claude-fable-5", "claude-sonnet-4-5-20250929", "claude-opus-5-5",
+		"claude-sonnet-5-5", "claude-fable-5-1", "claude-opus-4-5-20251101",
+		"claude-3-5-sonnet-20241022", "some-custom-model",
+	}
+	sort.SliceStable(ids, func(i, j int) bool { return Newer(ids[i], ids[j]) })
+	want := []string{
+		"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1",
+		"claude-opus-5", "claude-sonnet-5", "claude-fable-5",
+		"claude-opus-4-8", "claude-opus-4-5-20251101", "claude-sonnet-4-5-20250929",
+		"claude-haiku-4-5", "claude-3-5-sonnet-20241022", "some-custom-model",
+	}
+	if !reflect.DeepEqual(ids, want) {
+		t.Errorf("order:\n got %v\nwant %v", ids, want)
+	}
+}
+
+func TestCatalogIsNewestFirst(t *testing.T) {
+	c := Catalog()
+	for i := 1; i < len(c); i++ {
+		if Newer(c[i].ID, c[i-1].ID) {
+			t.Errorf("%s listed after older %s", c[i].ID, c[i-1].ID)
+		}
 	}
 }

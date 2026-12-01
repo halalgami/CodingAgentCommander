@@ -270,8 +270,8 @@ export function LastScreenshot() {
   return window['go']['main']['App']['LastScreenshot']();
 }
 
-export function LaunchSession(arg1, arg2, arg3) {
-  return window['go']['main']['App']['LaunchSession'](arg1, arg2, arg3);
+export function LaunchSession(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['LaunchSession'](arg1, arg2, arg3, arg4);
 }
 
 export function LeaveRoom(arg1) {
@@ -550,8 +550,8 @@ export function RestoreRoom(arg1) {
   return window['go']['main']['App']['RestoreRoom'](arg1);
 }
 
-export function ResumeSession(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['ResumeSession'](arg1, arg2, arg3, arg4);
+export function ResumeSession(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['ResumeSession'](arg1, arg2, arg3, arg4, arg5);
 }
 
 export function RevealFolder(arg1) {
@@ -734,8 +734,8 @@ export function SuggestFolders(arg1) {
   return window['go']['main']['App']['SuggestFolders'](arg1);
 }
 
-export function SwapModel(arg1, arg2) {
-  return window['go']['main']['App']['SwapModel'](arg1, arg2);
+export function SwapModel(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SwapModel'](arg1, arg2, arg3);
 }
 
 export function TakeStartupErrors() {

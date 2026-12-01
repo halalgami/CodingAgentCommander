@@ -26,5 +26,6 @@
   }
   .toast.error { border-color: var(--crit); }
   .act { pointer-events: auto; margin-left: var(--sp-2); background: none; border: 1px solid var(--accent-dim); color: var(--accent); border-radius: var(--r-1); padding: 1px 8px; cursor: pointer; }
+  .toast.warn { border-color: var(--warn); }
   @keyframes in { from { transform: translateY(6px); opacity: 0; } }
 </style>

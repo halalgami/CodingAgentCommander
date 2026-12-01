@@ -361,7 +361,7 @@ func TestLaunchRoutedMissingKeyErrorsEarly(t *testing.T) {
 	}
 	// kimi-k2.7-code is routed and has no key → must error WITHOUT starting the router
 	// or launching tmux.
-	_, err := a.LaunchSession(t.TempDir(), "kimi-k2.7-code", false)
+	_, err := a.LaunchSession(t.TempDir(), "kimi-k2.7-code", false, false)
 	if err == nil {
 		t.Fatal("expected error launching routed model with no key")
 	}
@@ -645,7 +645,7 @@ func TestSwapRoutedMissingKeyDoesNotKill(t *testing.T) {
 	a.sessions = map[string]*sessionRec{"@1": {Name: "s", Cwd: "/tmp/z", Model: "claude-opus-4-8", Provider: "anthropic", Status: "active"}}
 	a.current = "@1"
 	// swap to a routed model with no key -> error, and the old window must NOT be killed.
-	if _, err := a.SwapModel("@1", "glm-5.2"); err == nil {
+	if _, err := a.SwapModel("@1", "glm-5.2", false); err == nil {
 		t.Fatal("expected error swapping to routed model with no key")
 	}
 	if len(ch.killed) != 0 {
@@ -671,7 +671,7 @@ func TestSwapNativeResumesById(t *testing.T) {
 	tp := a.ledger.transcriptPath("/tmp/z", "sid-123")
 	os.MkdirAll(filepath.Dir(tp), 0o755)
 	os.WriteFile(tp, []byte("{}\n"), 0o600)
-	info, err := a.SwapModel("@1", "claude-sonnet-5")
+	info, err := a.SwapModel("@1", "claude-sonnet-5", false)
 	if err != nil {
 		t.Fatalf("SwapModel: %v", err)
 	}
@@ -715,7 +715,7 @@ func TestSwapHandleNotifyNoRace(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			_, _ = a.SwapModel("@1", "claude-sonnet-5")
+			_, _ = a.SwapModel("@1", "claude-sonnet-5", false)
 		}()
 	}
 	wg.Wait()
@@ -762,7 +762,7 @@ func TestEnableRemoteControlNativeSendsSlashCommand(t *testing.T) {
 	}
 	ch := &captureHost{}
 	a.host = ch
-	s, err := a.LaunchSession(t.TempDir(), "claude-opus-4-8", false)
+	s, err := a.LaunchSession(t.TempDir(), "claude-opus-4-8", false, false)
 	if err != nil {
 		t.Fatalf("launch: %v", err)
 	}
@@ -807,7 +807,7 @@ func TestLaunchSessionRemoteControlFlagAppendsArg(t *testing.T) {
 	}
 	ch := &captureHost{}
 	a.host = ch
-	if _, err := a.LaunchSession(t.TempDir(), "claude-opus-4-8", true); err != nil {
+	if _, err := a.LaunchSession(t.TempDir(), "claude-opus-4-8", true, false); err != nil {
 		t.Fatalf("launch: %v", err)
 	}
 	if len(ch.launched) != 1 {
@@ -827,7 +827,7 @@ func TestLaunchSessionRemoteControlRejectsRouted(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.host = &captureHost{}
-	if _, err := a.LaunchSession(t.TempDir(), "kimi-k2.7-code", true); err == nil {
+	if _, err := a.LaunchSession(t.TempDir(), "kimi-k2.7-code", true, false); err == nil {
 		t.Fatal("expected pre-launch error for routed + RC")
 	}
 }
@@ -842,11 +842,11 @@ func TestSwapCarriesRemoteControlToNativeTarget(t *testing.T) {
 	}
 	ch := &captureHost{}
 	a.host = ch
-	s, err := a.LaunchSession(t.TempDir(), "claude-opus-4-8", true)
+	s, err := a.LaunchSession(t.TempDir(), "claude-opus-4-8", true, false)
 	if err != nil {
 		t.Fatalf("launch: %v", err)
 	}
-	info, err := a.SwapModel(s.WindowID, "claude-sonnet-5")
+	info, err := a.SwapModel(s.WindowID, "claude-sonnet-5", false)
 	if err != nil {
 		t.Fatalf("swap: %v", err)
 	}
@@ -1570,5 +1570,37 @@ func TestTakeBeforeHoldNeverSwallowsErrors(t *testing.T) {
 	a.reportError("after")
 	if len(fe.events) != 1 || fe.events[0] != "app:error" {
 		t.Fatalf("error swallowed: %v", fe.events)
+	}
+}
+
+// Merged anthropic models land in newest-first order, not appended after the
+// older ones, and routed models keep the slots they had.
+func TestMergeAnthropicOrdersNewestFirst(t *testing.T) {
+	keyring.MockInit()
+	a := NewApp()
+	a.configPath = filepath.Join(t.TempDir(), "config.toml")
+	a.cfg = config.Config{
+		TmuxSession:  "commander",
+		DefaultModel: "claude-opus-4-8",
+		Models: []config.Model{
+			{ID: "claude-opus-4-8", Label: "Anthropic · Opus 4.8", Provider: config.ProviderAnthropic},
+			{ID: "claude-haiku-4-5", Label: "Anthropic · Haiku 4.5", Provider: config.ProviderAnthropic},
+			{ID: "glm-5.3", Label: "Ollama · glm-5.3", Provider: config.ProviderOllama, Upstream: "ollama_chat/glm-5.3", KeyEnv: "OLLAMA_API_KEY"},
+		},
+	}
+	discovered := []config.Model{
+		{ID: "claude-sonnet-5-5", Label: "Anthropic · Sonnet 5.5", Provider: config.ProviderAnthropic},
+		{ID: "claude-opus-5-5", Label: "Anthropic · Opus 5.5", Provider: config.ProviderAnthropic},
+	}
+	if err := a.mergeAnthropic(discovered, 0); err != nil {
+		t.Fatalf("mergeAnthropic: %v", err)
+	}
+	var got []string
+	for _, m := range a.cfg.Models {
+		got = append(got, m.ID)
+	}
+	want := []string{"claude-opus-5-5", "claude-sonnet-5-5", "glm-5.3", "claude-opus-4-8", "claude-haiku-4-5"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("order:\n got %v\nwant %v", got, want)
 	}
 }

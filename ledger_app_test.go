@@ -150,7 +150,7 @@ func TestSwapWithoutTranscriptLaunchesFresh(t *testing.T) {
 	ch := &captureHost{}
 	a.host = ch
 	a.sessions["@1"] = &sessionRec{Name: "p", Cwd: "/tmp/never-prompted", Model: "claude-opus-4-8", Provider: "anthropic", ClaudeSessionID: "launched-but-silent", Status: "active"}
-	if _, err := a.SwapModel("@1", "claude-sonnet-5"); err != nil {
+	if _, err := a.SwapModel("@1", "claude-sonnet-5", false); err != nil {
 		t.Fatal(err)
 	}
 	cmd := ch.launched[0].Command

@@ -37,6 +37,7 @@
   import { openDoc, openDocsList } from "./lib/docview.svelte.js";
   import LaunchConfirmModal from "./lib/components/LaunchConfirmModal.svelte";
   import ChatLogView from "./lib/components/ChatLogView.svelte";
+  import PreflightModal from "./lib/components/PreflightModal.svelte";
   import AboutModal from "./lib/components/AboutModal.svelte";
   import LitellmRuntimeModal from "./lib/components/LitellmRuntimeModal.svelte";
   import DependenciesModal from "./lib/components/DependenciesModal.svelte";
@@ -200,6 +201,7 @@
   <CommandPalette />
   <LaunchConfirmModal />
   <ChatLogView />
+  <PreflightModal />
   <AboutModal />
   <LitellmRuntimeModal />
   <DependenciesModal />

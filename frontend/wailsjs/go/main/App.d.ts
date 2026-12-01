@@ -148,7 +148,7 @@ export function LastChat(arg1:string):Promise<transcripts.ChatInfo>;
 
 export function LastScreenshot():Promise<string>;
 
-export function LaunchSession(arg1:string,arg2:string,arg3:boolean):Promise<main.SessionInfo>;
+export function LaunchSession(arg1:string,arg2:string,arg3:boolean,arg4:boolean):Promise<main.SessionInfo>;
 
 export function LeaveRoom(arg1:string):Promise<void>;
 
@@ -288,7 +288,7 @@ export function ResetRooms():Promise<void>;
 
 export function RestoreRoom(arg1:string):Promise<void>;
 
-export function ResumeSession(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<main.SessionInfo>;
+export function ResumeSession(arg1:string,arg2:string,arg3:string,arg4:boolean,arg5:boolean):Promise<main.SessionInfo>;
 
 export function RevealFolder(arg1:string):Promise<void>;
 
@@ -380,7 +380,7 @@ export function StatsOverview(arg1:string,arg2:string):Promise<main.StatsOvervie
 
 export function SuggestFolders(arg1:string):Promise<Array<main.FolderSuggestion>>;
 
-export function SwapModel(arg1:string,arg2:string):Promise<main.SessionInfo>;
+export function SwapModel(arg1:string,arg2:string,arg3:boolean):Promise<main.SessionInfo>;
 
 export function TakeStartupErrors():Promise<Array<string>>;
 

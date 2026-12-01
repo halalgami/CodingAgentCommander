@@ -21,6 +21,8 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -123,7 +125,8 @@ const DefaultID = "claude-opus-5-5"
 // only after an upgrade that actually changed the list.
 //
 // Rev 2 added Opus 5.5 / Sonnet 5.5 / Fable 5.1 and dropped the price columns.
-const CatalogRev = 2
+// Rev 3 reorders existing configs newest-first (earlier merges appended).
+const CatalogRev = 3
 
 // datedSuffix matches the "-20251001" a dated snapshot id ends with.
 var datedSuffix = regexp.MustCompile(`-\d{8}$`)
@@ -137,6 +140,54 @@ var datedSuffix = regexp.MustCompile(`-\d{8}$`)
 // for matching — whichever id the caller already holds is the one kept, so a
 // config that pinned a dated id keeps working.
 func Canonical(id string) string { return datedSuffix.ReplaceAllString(id, "") }
+
+// tierRank orders families within one version: the order the picker lists them.
+var tierRank = map[string]int{"opus": 0, "sonnet": 1, "fable": 2, "haiku": 3}
+
+// version parses a model id into (major, minor, tier). Both id shapes occur:
+// "claude-opus-4-5" (current) and "claude-3-5-sonnet" (legacy, still listed by
+// the API). ok is false for anything that is not a recognisable Claude id.
+func version(id string) (major, minor, tier int, ok bool) {
+	rest, found := strings.CutPrefix(Canonical(id), "claude-")
+	if !found {
+		return 0, 0, 0, false
+	}
+	var nums []int
+	tier = len(tierRank)
+	for _, part := range strings.Split(rest, "-") {
+		if n, err := strconv.Atoi(part); err == nil {
+			nums = append(nums, n)
+		} else if r, isTier := tierRank[part]; isTier {
+			tier = r
+		}
+	}
+	if len(nums) == 0 {
+		return 0, 0, 0, false
+	}
+	if len(nums) > 1 {
+		minor = nums[1]
+	}
+	return nums[0], minor, tier, true
+}
+
+// Newer reports whether model a belongs before model b in a newest-first list:
+// higher version first, then opus > sonnet > fable > haiku within a version.
+// Ids that are not Claude ids sort after every Claude id. Use with a stable sort
+// so ties (unknown ids, renamed duplicates) keep their existing order.
+func Newer(a, b string) bool {
+	amaj, amin, at, aok := version(a)
+	bmaj, bmin, bt, bok := version(b)
+	if aok != bok {
+		return aok
+	}
+	if amaj != bmaj {
+		return amaj > bmaj
+	}
+	if amin != bmin {
+		return amin > bmin
+	}
+	return at < bt
+}
 
 // known looks up a built-in entry for an id discovered live, matching dated
 // snapshots against their alias.
