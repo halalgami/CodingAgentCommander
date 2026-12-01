@@ -673,9 +673,30 @@ func (a *App) shutdown(ctx context.Context) {
 	w, closeLog := openShutdownLog()
 	defer closeLog()
 	tr := newShutdownTrace(w, shutdownTimeout, func() { os.Exit(0) })
-	tr.logf("%s", tmuxState())
-	for _, st := range a.shutdownSteps() {
+	runShutdown(tr, a.shutdownSteps(), tmuxState, tmuxStateGrace)
+}
+
+// tmuxStateGrace is how long a quit waits, after its steps, for the tmux state
+// line still being read.
+const tmuxStateGrace = 500 * time.Millisecond
+
+// runShutdown runs the steps under tr. The tmux state is read concurrently and
+// logged as soon as it arrives: read first and inline, its two 2 s tmux calls
+// could spend the whole watchdog budget on a hung tmux server, and the watchdog
+// would then exit before the ledger flushed or the Stop hook came out.
+func runShutdown(tr *shutdownTrace, steps []shutdownStep, state func() string, grace time.Duration) {
+	logged := make(chan struct{})
+	go func() {
+		tr.logf("%s", state())
+		close(logged)
+	}()
+	for _, st := range steps {
 		tr.step(st.name, st.fn)
+	}
+	select {
+	case <-logged:
+	case <-time.After(grace):
+		tr.logf("tmux: state not read within %s", grace)
 	}
 	tr.done()
 }

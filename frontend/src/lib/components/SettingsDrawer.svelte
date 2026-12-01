@@ -200,6 +200,4 @@
   }
   .dim { color: var(--text-2); font-size: var(--fs-0); margin: 0; }
   .ghost { background: none; border: 0; color: var(--text-1); }
-  .primary { background: var(--accent); color: var(--surface-0); border-color: var(--accent); }
-  .primary:hover { background: var(--accent); filter: brightness(1.08); }
 </style>

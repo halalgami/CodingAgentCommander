@@ -94,7 +94,7 @@
   .ptype header { display: flex; justify-content: space-between; margin-bottom: var(--sp-2); }
   .ptype .name { color: var(--text-0); font-size: var(--fs-1); letter-spacing: 0.05em; }
   .prov { margin-bottom: var(--sp-4); }
-  label, .keyhead { display: flex; gap: var(--sp-2); align-items: baseline; margin-bottom: var(--sp-1); font-size: var(--fs-1); }
+  .keyhead { display: flex; gap: var(--sp-2); align-items: baseline; margin-bottom: var(--sp-1); font-size: var(--fs-1); }
   .env { color: var(--text-0); }
   .mono { font-family: var(--font-mono); }
   .opt { color: var(--text-2); font-size: var(--fs-0); }

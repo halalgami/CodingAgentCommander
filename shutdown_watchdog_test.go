@@ -84,6 +84,41 @@ func TestShutdownTraceDoneStopsTheWatchdog(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 }
 
+// A hung tmux must not hold up the steps: they run while the state is still
+// being read, and the quit finishes before the watchdog fires.
+func TestRunShutdownDoesNotWaitOnAHungTmuxState(t *testing.T) {
+	var buf syncBuf
+	release := make(chan struct{})
+	defer close(release)
+	tr := newShutdownTrace(&buf, 2*time.Second, func() { t.Error("watchdog fired: steps waited on tmux") })
+	var ran []string
+	steps := []shutdownStep{{"ledger", func() { ran = append(ran, "ledger") }}, {"stop hook", func() { ran = append(ran, "stop hook") }}}
+	runShutdown(tr, steps, func() string { <-release; return "tmux: late" }, 20*time.Millisecond)
+
+	if strings.Join(ran, ",") != "ledger,stop hook" {
+		t.Fatalf("ran %v", ran)
+	}
+	out := buf.String()
+	for _, want := range []string{"ledger ok", "stop hook ok", "tmux: state not read within", "shutdown done"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestRunShutdownLogsTmuxStateWhenQuick(t *testing.T) {
+	var buf syncBuf
+	tr := newShutdownTrace(&buf, time.Minute, func() { t.Error("exit called") })
+	runShutdown(tr, []shutdownStep{{"ledger", func() {}}}, func() string { return "tmux: server pid 1, 2 windows" }, time.Second)
+	out := buf.String()
+	if !strings.Contains(out, "tmux: server pid 1, 2 windows") || strings.Contains(out, "not read") {
+		t.Errorf("state not logged:\n%s", out)
+	}
+	if strings.Index(out, "tmux: server") > strings.Index(out, "shutdown done") {
+		t.Errorf("state logged after done:\n%s", out)
+	}
+}
+
 func TestTmuxStateNeverEmpty(t *testing.T) {
 	t.Setenv("TMUX_TMPDIR", t.TempDir()) // a socket dir with no server
 	if s := tmuxState(); !strings.HasPrefix(s, "tmux: ") {
