@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -23,7 +24,10 @@ func TestOpenCrashLogAppendsAndRotates(t *testing.T) {
 	if b, _ := os.ReadFile(p); !strings.Contains(string(b), "first launch") || !strings.Contains(string(b), "second launch") {
 		t.Fatalf("not appended: %q", b)
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+	// Windows reports 0666 whatever was asked; there is no Unix mode to check.
+	if fi, err := os.Stat(p); err != nil {
+		t.Fatal(err)
+	} else if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode = %v, want 0600", fi.Mode().Perm())
 	}
 

@@ -5,14 +5,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 // fakeTool writes an executable shell script named name into dir that prints
-// out on stdout.
+// out on stdout. On Windows it is named name.exe so exec.LookPath finds it;
+// it cannot run there, so tests that execute it call needsShell first.
 func fakeTool(t *testing.T, dir, name, out string) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
 	script := "#!/bin/sh\ncat <<'JSON'\n" + out + "\nJSON\n"
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -62,9 +67,18 @@ func probeWith(t *testing.T, json, clipName string) (ClipInfo, error) {
 	return probeClip(context.Background(), LoopTools{FFprobe: filepath.Join(dir, "ffprobe")}, clip)
 }
 
+// needsShell skips a test that runs a fakeTool, which is a /bin/sh script.
+func needsShell(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("runs a fake ffprobe, which is a shell script")
+	}
+}
+
 const probe5s = `{"streams":[{"width":1072,"height":1928,"r_frame_rate":"24/1","avg_frame_rate":"24/1"}],"format":{"duration":"5.041667"}}`
 
 func TestProbeReadsClip(t *testing.T) {
+	needsShell(t)
 	info, err := probeWith(t, probe5s, "clip.mp4")
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +89,7 @@ func TestProbeReadsClip(t *testing.T) {
 }
 
 func TestProbeCapsAnalysisFPSAt30(t *testing.T) {
+	needsShell(t)
 	info, err := probeWith(t, strings.ReplaceAll(probe5s, "24/1", "60/1"), "clip.mov")
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +100,7 @@ func TestProbeCapsAnalysisFPSAt30(t *testing.T) {
 }
 
 func TestProbeRefusesLongClip(t *testing.T) {
+	needsShell(t)
 	_, err := probeWith(t, strings.Replace(probe5s, "5.041667", "61", 1), "clip.mp4")
 	if err == nil || !strings.Contains(err.Error(), "60 s") {
 		t.Errorf("err = %v, want a 60 s refusal", err)

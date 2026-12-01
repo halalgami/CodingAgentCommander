@@ -41,7 +41,7 @@ else
   TESTFLAGS ?=
 endif
 
-VERSION ?= 0.14.1
+VERSION ?= 0.15.0
 COMMIT ?= $(shell git rev-parse --short HEAD)
 LDFLAGS := -X main.appVersion=$(VERSION) -X main.appCommit=$(COMMIT) -X main.appBuildDate=$(BUILD_DATE)
 

@@ -37,10 +37,19 @@ func TestTurnCount(t *testing.T) {
 }
 
 func TestEncodeCwd(t *testing.T) {
-	got := EncodeCwd("/Users/x/.config/My.App")
-	want := "-Users-x--config-My-App"
-	if got != want {
-		t.Errorf("EncodeCwd = %q, want %q", got, want)
+	// The E:\ case is a folder name Claude Code created under
+	// ~/.claude/projects on a real Windows machine; the rest follow its
+	// replace-every-non-alphanumeric rule.
+	for in, want := range map[string]string{
+		"/Users/x/.config/My.App":              "-Users-x--config-My-App",
+		`E:\InstalledApps\ClaudeCodeCommander`: "E--InstalledApps-ClaudeCodeCommander",
+		`C:\Users\A B\my_proj`:                 "C--Users-A-B-my-proj",
+		"/tmp/caf\u00e9/\U0001F600":            "-tmp-caf----",
+		"/Users/x/proj/":                       "-Users-x-proj",
+	} {
+		if got := EncodeCwd(in); got != want {
+			t.Errorf("EncodeCwd(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

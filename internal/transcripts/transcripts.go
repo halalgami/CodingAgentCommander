@@ -180,10 +180,32 @@ func TurnCount(path string) (int, error) {
 	return p.Turns, nil
 }
 
-// EncodeCwd mirrors Claude Code's project-dir encoding: '/' and '.' become '-'.
+// EncodeCwd mirrors Claude Code's project-dir encoding: every character that
+// is not an ASCII letter or digit becomes '-'. Replacing only '/' and '.' was
+// right for most macOS paths but wrong on Windows, where E:\foo is stored as
+// E--foo, so transcripts (context stats, resume) were looked for in a folder
+// that never exists. Spaces and underscores are replaced on every OS too.
+// Claude Code works per UTF-16 unit, so a rune outside the BMP becomes "--".
+//
+// The cwd is cleaned first: Claude Code encodes process.cwd(), which never
+// ends in a separator, so a folder given as E:\proj\ must still find E--proj.
 func EncodeCwd(cwd string) string {
-	r := strings.NewReplacer("/", "-", ".", "-")
-	return r.Replace(cwd)
+	if cwd != "" {
+		cwd = filepath.Clean(cwd)
+	}
+	var b strings.Builder
+	b.Grow(len(cwd))
+	for _, r := range cwd {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r > 0xFFFF:
+			b.WriteString("--")
+		default:
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
 }
 
 // NewestTranscript returns the path of the most recently modified transcript
