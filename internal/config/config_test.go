@@ -169,6 +169,14 @@ func TestNormalizeBedrockUpstream(t *testing.T) {
 		"us.anthropic.claude-sonnet-4-20250514-v1:0":         "bedrock/us.anthropic.claude-sonnet-4-20250514-v1:0",
 		"bedrock/us.anthropic.claude-sonnet-4-20250514-v1:0": "bedrock/us.anthropic.claude-sonnet-4-20250514-v1:0",
 		"": "",
+		// Non-Anthropic ids are pinned to Converse (LiteLLM's default route for
+		// models it doesn't know crashes on Claude Code's message format).
+		"us.amazon.ergo-1.0":                  "bedrock/converse/us.amazon.ergo-1.0",
+		"bedrock/us.amazon.ergo-1.0":          "bedrock/converse/us.amazon.ergo-1.0",
+		"converse/us.amazon.ergo-1.0":         "bedrock/converse/us.amazon.ergo-1.0",
+		"bedrock/converse/us.amazon.ergo-1.0": "bedrock/converse/us.amazon.ergo-1.0",
+		// An explicit route the user typed is kept.
+		"bedrock/invoke/amazon.nova-pro-v1:0": "bedrock/invoke/amazon.nova-pro-v1:0",
 	}
 	for in, want := range cases {
 		if got := NormalizeBedrockUpstream(in); got != want {
@@ -638,5 +646,151 @@ func TestAutoContinueDefaultAndRoundTrip(t *testing.T) {
 	}
 	if got.Models[0].AutoContinue != nil || got.Models[1].AutoContinue == nil || *got.Models[1].AutoContinue {
 		t.Fatalf("round trip: %+v", got.Models)
+	}
+}
+
+func TestEffortStyle(t *testing.T) {
+	cases := []struct {
+		m    Model
+		want EffortStyle
+	}{
+		{Model{ID: "e", Provider: ProviderBedrock, Upstream: "bedrock/converse/us.amazon.ergo-1.0"}, EffortReasoningObject},
+		{Model{ID: "g", Provider: ProviderBedrock, Upstream: "bedrock/converse/global.amazon.ergo-1.0"}, EffortReasoningObject},
+		{Model{ID: "c", Provider: ProviderBedrock, Upstream: "bedrock/us.anthropic.claude-opus-5-5"}, EffortNone},
+		{Model{ID: "x", Provider: ProviderBedrock, Upstream: "bedrock/openai.gpt-oss-120b-1:0"}, EffortReasoningEffortField},
+		{Model{ID: "q", Provider: ProviderBedrock, Upstream: "bedrock/qwen.qwen3-coder-30b-a3b-v1:0"}, EffortNone},
+		{Model{ID: "n", Provider: ProviderBedrock, Upstream: "bedrock/converse/amazon.nova-pro-v1:0"}, EffortNone},
+		{Model{ID: "o", Provider: ProviderOllama, Upstream: "ollama_chat/glm-5.3"}, EffortNone}, // levels unknown until Discover
+		{Model{ID: "o2", Provider: ProviderOllama, Upstream: "ollama_chat/glm-5.3", ThinkingLevels: []string{"low", "high", "max"}}, EffortOllamaThink},
+		{Model{ID: "claude-opus-5-5", Provider: ProviderAnthropic}, EffortNone},
+	}
+	for _, c := range cases {
+		if got := c.m.EffortStyle(); got != c.want {
+			t.Errorf("%s (%s) EffortStyle = %q, want %q", c.m.ID, c.m.Upstream, got, c.want)
+		}
+	}
+}
+
+func TestBedrockBaseID(t *testing.T) {
+	cases := map[string]string{
+		"bedrock/converse/us.amazon.ergo-1.0":      "amazon.ergo-1.0",
+		"bedrock/converse/global.amazon.ergo-1.0":  "amazon.ergo-1.0",
+		"us.amazon.ergo-1.0":                       "amazon.ergo-1.0",
+		"bedrock/us.anthropic.claude-opus-5-5":     "anthropic.claude-opus-5-5",
+		"bedrock/openai.gpt-oss-120b-1:0":          "openai.gpt-oss-120b-1:0",
+		"bedrock/invoke/apac.amazon.nova-pro-v1:0": "amazon.nova-pro-v1:0",
+	}
+	for in, want := range cases {
+		if got := BedrockBaseID(in); got != want {
+			t.Errorf("BedrockBaseID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestKnownBedrockLimits(t *testing.T) {
+	cases := []struct {
+		upstream string
+		in, out  int
+		ok       bool
+	}{
+		{"bedrock/converse/us.amazon.ergo-1.0", 1048576, 131072, true},
+		{"bedrock/converse/global.amazon.ergo-1.0", 1048576, 131072, true},
+		{"us.amazon.ergo-1.0", 1048576, 131072, true},
+		// Bedrock Claude takes the native catalog's figures.
+		{"bedrock/us.anthropic.claude-opus-5-5", 1_000_000, 128_000, true},
+		// Model cards (conservative reading of "K").
+		{"bedrock/mistral.mistral-large-3-675b-instruct", 256_000, 32_000, true},
+		{"bedrock/openai.gpt-oss-120b-1:0", 128_000, 16_000, true},
+		{"bedrock/qwen.qwen3-vl-235b-a22b", 256_000, 8_000, true},
+		{"bedrock/qwen.qwen3-coder-30b-a3b-v1:0", 256_000, 16_000, true},
+		{"bedrock/qwen.unknown-x", 0, 0, false},
+		{"bedrock/us.anthropic.claude-sonnet-4-20250514-v1:0", 0, 0, false},
+	}
+	for _, c := range cases {
+		in, out, ok := KnownBedrockLimits(c.upstream)
+		if in != c.in || out != c.out || ok != c.ok {
+			t.Errorf("KnownBedrockLimits(%q) = (%d, %d, %v), want (%d, %d, %v)", c.upstream, in, out, ok, c.in, c.out, c.ok)
+		}
+	}
+}
+
+func TestContextWindowKnownBedrockFallback(t *testing.T) {
+	ergo := Model{Provider: ProviderBedrock, Upstream: "bedrock/converse/us.amazon.ergo-1.0"}
+	if got := ergo.ContextWindow(); got != 1048576 {
+		t.Errorf("Ergo with no stored limit = %d, want 1048576 from the table", got)
+	}
+	unknown := Model{Provider: ProviderBedrock, Upstream: "bedrock/qwen.unknown-x"}
+	if got := unknown.ContextWindow(); got != 128_000 {
+		t.Errorf("unknown Bedrock = %d, want the 128000 default", got)
+	}
+	explicit := Model{Provider: ProviderBedrock, Upstream: "bedrock/converse/us.amazon.ergo-1.0", MaxInputTokens: 500_000}
+	if got := explicit.ContextWindow(); got != 500_000 {
+		t.Errorf("a stored limit must win: got %d", got)
+	}
+}
+
+func TestConfigRoundTripProfiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	off := SearchOff
+	in := Config{
+		TmuxSession:    "s",
+		DefaultProfile: "mine",
+		Models:         []Model{{ID: "m", Label: "M", Provider: ProviderAnthropic}},
+		Profiles: []Profile{{
+			ID: "mine", Name: "Mine", ImageText: WhereMac, PDF: WhereOff,
+			ImageHelper: Helper{Provider: ProviderOllama, Model: "ollama-kimi-k3"}, HelperOnlyLowText: true,
+			Search: SearchOllama, Reasoning: ReasoningFollow, AWSGuard: true,
+			Overrides: []Override{{Model: "m", Search: &off}},
+		}},
+	}
+	if err := Save(path, in); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DefaultProfile != "mine" || len(got.Profiles) != 1 {
+		t.Fatalf("got %+v", got)
+	}
+	p := got.Profiles[0]
+	if p.ImageHelper.Model != "ollama-kimi-k3" || p.PDF != WhereOff || !p.AWSGuard || len(p.Overrides) != 1 ||
+		p.Overrides[0].Search == nil || *p.Overrides[0].Search != SearchOff || p.Overrides[0].PDF != nil {
+		t.Errorf("profile round trip: %+v", p)
+	}
+}
+
+func TestSupportsVision(t *testing.T) {
+	cases := []struct {
+		m    Model
+		want bool
+	}{
+		{Model{Provider: ProviderBedrock, Upstream: "bedrock/us.anthropic.claude-opus-5-5"}, true},
+		{Model{Provider: ProviderBedrock, Upstream: "bedrock/converse/qwen.qwen3-vl-235b-a22b", Capabilities: []string{"tools", "vision"}}, true},
+		{Model{Provider: ProviderBedrock, Upstream: "bedrock/converse/qwen.qwen3-vl-235b-a22b"}, false}, // unknown = no: OCR is the safe side
+		{Model{Provider: ProviderBedrock, Upstream: "bedrock/converse/us.amazon.ergo-1.0", Capabilities: []string{"tools"}}, false},
+		{Model{Provider: ProviderOllama, Upstream: "ollama_chat/kimi-k3", Capabilities: []string{"completion", "tools", "vision"}}, true},
+		{Model{Provider: ProviderOllama, Upstream: "ollama_chat/glm-5.3", Capabilities: []string{"completion", "tools"}}, false},
+		{Model{Provider: ProviderOpencodeGo, Upstream: "openai/x"}, false},
+	}
+	for _, c := range cases {
+		if got := SupportsVision(c.m); got != c.want {
+			t.Errorf("SupportsVision(%s %v) = %v, want %v", c.m.Upstream, c.m.Capabilities, got, c.want)
+		}
+	}
+}
+
+func TestSupportsPDF(t *testing.T) {
+	if !SupportsPDF(Model{Provider: ProviderBedrock, Upstream: "bedrock/us.anthropic.claude-sonnet-5-5"}) {
+		t.Error("Bedrock Claude reads PDFs")
+	}
+	for _, m := range []Model{
+		{Provider: ProviderBedrock, Upstream: "bedrock/converse/us.amazon.ergo-1.0"},
+		{Provider: ProviderBedrock, Upstream: "bedrock/converse/qwen.qwen3-vl-235b-a22b", Capabilities: []string{"vision"}},
+		{Provider: ProviderOllama, Upstream: "ollama_chat/kimi-k3", Capabilities: []string{"vision"}},
+	} {
+		if SupportsPDF(m) {
+			t.Errorf("SupportsPDF(%s) = true", m.Upstream)
+		}
 	}
 }

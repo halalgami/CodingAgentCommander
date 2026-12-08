@@ -70,7 +70,12 @@ func TestEnvKeysCoversEverythingSet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RoutedEnv: %v", err)
 	}
-	for _, env := range []map[string]string{native, routed} {
+	// A labelled model sets the most keys (helper models, display names).
+	labelled, err := RoutedEnv(ergoModel, 4000, "sk-master")
+	if err != nil {
+		t.Fatalf("RoutedEnv: %v", err)
+	}
+	for _, env := range []map[string]string{native, routed, labelled} {
 		for k := range env {
 			if !keys[k] {
 				t.Errorf("%s is set on launch but missing from EnvKeys(), so it is never cleared", k)
@@ -106,5 +111,79 @@ func TestRoutedEnvBoundsTheRetryLadder(t *testing.T) {
 	}
 	if _, ok := native[EnvMaxRetries]; ok {
 		t.Errorf("native must not bound retries: an Anthropic overload is worth retrying")
+	}
+}
+
+var ergoModel = config.Model{
+	ID: "bedrock-us-amazon-ergo-1-0", Label: "Bedrock · Amazon Ergo 1.0 · US",
+	Provider: "bedrock", Upstream: "bedrock/converse/us.amazon.ergo-1.0",
+}
+
+// Claude Code asks for its opus/sonnet/haiku/fable aliases and a subagent
+// model for background work, Explore and subagents. Behind the proxy those
+// names don't exist (a routed session logged a 400 for "claude-sonnet-5"), so
+// every role points at the session's own model.
+func TestRoutedEnvServesHelperModels(t *testing.T) {
+	env, err := RoutedEnv(ergoModel, 4000, "sk-master")
+	if err != nil {
+		t.Fatalf("RoutedEnv: %v", err)
+	}
+	for _, k := range []string{
+		"ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
+		"ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL",
+		"CLAUDE_CODE_SUBAGENT_MODEL",
+	} {
+		if env[k] != ergoModel.ID {
+			t.Errorf("%s = %q, want %q", k, env[k], ergoModel.ID)
+		}
+	}
+	if env["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"] != "1" {
+		t.Errorf("CLAUDE_CODE_SUBAGENT_MODEL_FORCE = %q, want 1", env["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"])
+	}
+	for _, tier := range []string{"OPUS", "SONNET", "HAIKU", "FABLE"} {
+		if got := env["ANTHROPIC_DEFAULT_"+tier+"_MODEL_NAME"]; got != ergoModel.Label {
+			t.Errorf("%s name = %q, want the label", tier, got)
+		}
+		if got := env["ANTHROPIC_DEFAULT_"+tier+"_MODEL_DESCRIPTION"]; got != "Routed by Commander (bedrock)" {
+			t.Errorf("%s description = %q", tier, got)
+		}
+	}
+}
+
+func TestRoutedEnvOmitsEmptyLabel(t *testing.T) {
+	m := ergoModel
+	m.Label = ""
+	env, err := RoutedEnv(m, 4000, "k")
+	if err != nil {
+		t.Fatalf("RoutedEnv: %v", err)
+	}
+	for k := range env {
+		if len(k) > 5 && k[len(k)-5:] == "_NAME" {
+			t.Errorf("%s set with an empty label; Claude Code would show a blank name", k)
+		}
+	}
+}
+
+func TestEnvUnchangedForNative(t *testing.T) {
+	env, err := Env(config.Model{ID: "claude-opus-5-5", Provider: "anthropic"})
+	if err != nil {
+		t.Fatalf("Env: %v", err)
+	}
+	if len(env) != 1 || env["ANTHROPIC_MODEL"] != "claude-opus-5-5" {
+		t.Errorf("native env = %v, want exactly ANTHROPIC_MODEL", env)
+	}
+}
+
+// Without a window Claude Code assumes 1M for an unknown id, so a 128k model
+// would overflow before compaction; the session always gets Commander's window.
+func TestRoutedEnvContextTokens(t *testing.T) {
+	env, _ := RoutedEnv(ergoModel, 4000, "k")
+	if got := env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]; got != "1048576" {
+		t.Errorf("Ergo window = %q, want 1048576", got)
+	}
+	ollama := config.Model{ID: "ollama-x", Provider: "ollama-cloud", Upstream: "ollama_chat/x"}
+	env, _ = RoutedEnv(ollama, 4000, "k")
+	if got := env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]; got != "128000" {
+		t.Errorf("unknown-limit window = %q, want the 128000 default", got)
 	}
 }

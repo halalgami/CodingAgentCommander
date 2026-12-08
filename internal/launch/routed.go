@@ -2,6 +2,7 @@ package launch
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/halalgami/CodingAgentCommander/internal/config"
 )
@@ -12,12 +13,26 @@ func RoutedEnv(m config.Model, port int, masterKey string) (map[string]string, e
 	if !m.IsRouted() {
 		return nil, fmt.Errorf("model %q is native anthropic; use Env, not RoutedEnv", m.ID)
 	}
-	return map[string]string{
+	env := map[string]string{
 		EnvBaseURL:   fmt.Sprintf("http://localhost:%d", port),
 		EnvAuthToken: masterKey,
 		EnvModel:     m.ID,
 		// Bound Claude Code's retry ladder: unbounded, a rejected key or an
 		// upstream 500 stalls the session for ~250s with no output.
 		EnvMaxRetries: RoutedMaxRetries,
-	}, nil
+		// Every helper role runs on the session's model (AWS's Claude Code
+		// recipe for Ergo does the same). FORCE also overrides a subagent
+		// definition naming a model the proxy does not serve.
+		EnvSubagentModel: m.ID,
+		EnvSubagentForce: "1",
+		EnvMaxContext:    strconv.Itoa(m.ContextWindow()),
+	}
+	for _, t := range helperTiers {
+		env[tierEnv(t, "")] = m.ID
+		env[tierEnv(t, "_DESCRIPTION")] = "Routed by Commander (" + m.Provider + ")"
+		if m.Label != "" {
+			env[tierEnv(t, "_NAME")] = m.Label
+		}
+	}
+	return env, nil
 }

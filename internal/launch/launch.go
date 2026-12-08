@@ -16,7 +16,28 @@ const (
 	// EnvMaxRetries bounds Claude Code's own retry ladder. Set on routed
 	// sessions only — see RoutedMaxRetries.
 	EnvMaxRetries = "CLAUDE_CODE_MAX_RETRIES"
+	// EnvSubagentModel / EnvSubagentForce pin every subagent (built-in Explore
+	// and Plan included) to one model. Routed sessions only — see helperTiers.
+	EnvSubagentModel = "CLAUDE_CODE_SUBAGENT_MODEL"
+	EnvSubagentForce = "CLAUDE_CODE_SUBAGENT_MODEL_FORCE"
+	// EnvMaxContext tells Claude Code the routed model's window. Unset, it
+	// assumes 1M for an unknown id and would compact too late on a smaller one.
+	EnvMaxContext = "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
+	// EnvCustomHeaders makes Claude Code send the session tag on every request
+	// (X-Commander-Tag), so the proxy's capability layer knows the session's
+	// profile. Routed sessions only.
+	EnvCustomHeaders = "ANTHROPIC_CUSTOM_HEADERS"
 )
+
+// helperTiers are the Claude Code model aliases a routed session must resolve
+// to its own model. Claude Code requests them for background work (titles,
+// WebFetch summaries), the advisor and built-in subagents; behind the proxy a
+// name like "claude-sonnet-5" is not served and the call fails with a 400.
+var helperTiers = []string{"OPUS", "SONNET", "HAIKU", "FABLE"}
+
+// tierEnv returns ANTHROPIC_DEFAULT_<tier>_MODEL plus suffix ("", "_NAME",
+// "_DESCRIPTION").
+func tierEnv(tier, suffix string) string { return "ANTHROPIC_DEFAULT_" + tier + "_MODEL" + suffix }
 
 // RoutedMaxRetries bounds retries for a routed session.
 //
@@ -41,7 +62,11 @@ const RoutedMaxRetries = "2"
 // so a routed session's proxy vars can't survive into a later native one — see
 // tmux.LaunchSpec.ClearEnv.
 func EnvKeys() []string {
-	return []string{EnvModel, EnvBaseURL, EnvAuthToken, EnvMaxRetries}
+	keys := []string{EnvModel, EnvBaseURL, EnvAuthToken, EnvMaxRetries, EnvSubagentModel, EnvSubagentForce, EnvMaxContext, EnvCustomHeaders}
+	for _, t := range helperTiers {
+		keys = append(keys, tierEnv(t, ""), tierEnv(t, "_NAME"), tierEnv(t, "_DESCRIPTION"))
+	}
+	return keys
 }
 
 // Env returns the environment for launching a session on the given model.

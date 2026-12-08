@@ -61,7 +61,7 @@
         : "Resume carries on with this conversation."}</span>
       <button class="go" data-testid="chat-log-resume"
               disabled={cl.missing || cl.info.running || !cl.modelID}
-              onclick={() => confirmLaunch(cl.folder, cl.modelID, cl.info.id)}>Resume</button>
+              onclick={() => confirmLaunch(cl.folder, cl.modelID, cl.info.id, { profile: "", remember: false })}>Resume</button>
     </footer>
   </div>
 {/if}

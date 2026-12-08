@@ -7,6 +7,9 @@ export namespace bedrock {
 	    region: string;
 	    anthropic: boolean;
 	    agentCapable: boolean;
+	    maxInputTokens: number;
+	    maxOutputTokens: number;
+	    vision: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Model(source);
@@ -20,6 +23,9 @@ export namespace bedrock {
 	        this.region = source["region"];
 	        this.anthropic = source["anthropic"];
 	        this.agentCapable = source["agentCapable"];
+	        this.maxInputTokens = source["maxInputTokens"];
+	        this.maxOutputTokens = source["maxOutputTokens"];
+	        this.vision = source["vision"];
 	    }
 	}
 
@@ -343,6 +349,115 @@ export namespace codecity {
 	
 	
 	
+
+}
+
+export namespace config {
+	
+	export class Helper {
+	    provider: string;
+	    model: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Helper(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.provider = source["provider"];
+	        this.model = source["model"];
+	    }
+	}
+	export class Override {
+	    model: string;
+	    imageText?: string;
+	    imageHelper?: Helper;
+	    helperOnlyLowText?: boolean;
+	    pdf?: string;
+	    search?: string;
+	    reasoning?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Override(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.model = source["model"];
+	        this.imageText = source["imageText"];
+	        this.imageHelper = this.convertValues(source["imageHelper"], Helper);
+	        this.helperOnlyLowText = source["helperOnlyLowText"];
+	        this.pdf = source["pdf"];
+	        this.search = source["search"];
+	        this.reasoning = source["reasoning"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Profile {
+	    id: string;
+	    name: string;
+	    imageText: string;
+	    imageHelper: Helper;
+	    helperOnlyLowText: boolean;
+	    pdf: string;
+	    search: string;
+	    reasoning: string;
+	    awsGuard: boolean;
+	    overrides: Override[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Profile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.imageText = source["imageText"];
+	        this.imageHelper = this.convertValues(source["imageHelper"], Helper);
+	        this.helperOnlyLowText = source["helperOnlyLowText"];
+	        this.pdf = source["pdf"];
+	        this.search = source["search"];
+	        this.reasoning = source["reasoning"];
+	        this.awsGuard = source["awsGuard"];
+	        this.overrides = this.convertValues(source["overrides"], Override);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 
 }
 
@@ -1204,6 +1319,22 @@ export namespace main {
 	    }
 	}
 	
+	export class HelperStatusView {
+	    name: string;
+	    state: string;
+	    detail: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new HelperStatusView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.state = source["state"];
+	        this.detail = source["detail"];
+	    }
+	}
 	export class KeyInfo {
 	    env: string;
 	    set: boolean;
@@ -1441,6 +1572,8 @@ export namespace main {
 	    autoContinue: boolean;
 	    autoContinueSet: boolean;
 	    autoContinueReady: boolean;
+	    retired: boolean;
+	    capabilities: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new ModelDetail(source);
@@ -1461,6 +1594,8 @@ export namespace main {
 	        this.autoContinue = source["autoContinue"];
 	        this.autoContinueSet = source["autoContinueSet"];
 	        this.autoContinueReady = source["autoContinueReady"];
+	        this.retired = source["retired"];
+	        this.capabilities = source["capabilities"];
 	    }
 	}
 	export class ModelInfo {
@@ -1493,6 +1628,11 @@ export namespace main {
 	    apiBase: string;
 	    keyEnv: string;
 	    region: string;
+	    maxInputTokens: number;
+	    maxOutputTokens: number;
+	    capabilities: string[];
+	    thinkingLevels: string[];
+	    thinkingDefault: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ModelInput(source);
@@ -1507,12 +1647,21 @@ export namespace main {
 	        this.apiBase = source["apiBase"];
 	        this.keyEnv = source["keyEnv"];
 	        this.region = source["region"];
+	        this.maxInputTokens = source["maxInputTokens"];
+	        this.maxOutputTokens = source["maxOutputTokens"];
+	        this.capabilities = source["capabilities"];
+	        this.thinkingLevels = source["thinkingLevels"];
+	        this.thinkingDefault = source["thinkingDefault"];
 	    }
 	}
 	export class OllamaModel {
 	    id: string;
 	    label: string;
 	    upstream: string;
+	    capabilities: string[];
+	    contextLength: number;
+	    thinkingLevels: string[];
+	    thinkingDefault: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new OllamaModel(source);
@@ -1523,6 +1672,10 @@ export namespace main {
 	        this.id = source["id"];
 	        this.label = source["label"];
 	        this.upstream = source["upstream"];
+	        this.capabilities = source["capabilities"];
+	        this.contextLength = source["contextLength"];
+	        this.thinkingLevels = source["thinkingLevels"];
+	        this.thinkingDefault = source["thinkingDefault"];
 	    }
 	}
 	export class PackLoop {
@@ -2146,6 +2299,58 @@ export namespace main {
 	        this.lowPower = source["lowPower"];
 	    }
 	}
+	export class ProfileSummaryView {
+	    lines: string[];
+	    mismatch: string;
+	    native: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProfileSummaryView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.lines = source["lines"];
+	        this.mismatch = source["mismatch"];
+	        this.native = source["native"];
+	    }
+	}
+	export class ProfileView {
+	    profile: config.Profile;
+	    builtIn: boolean;
+	    default: boolean;
+	    folders: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ProfileView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profile = this.convertValues(source["profile"], config.Profile);
+	        this.builtIn = source["builtIn"];
+	        this.default = source["default"];
+	        this.folders = source["folders"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class ProjectProgress {
 	    key: string;
 	    label: string;
@@ -2231,6 +2436,8 @@ export namespace main {
 	    lastOpened: number;
 	    openCount: number;
 	    pinned: boolean;
+	    profile?: string;
+	    lastProfile?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ProjectEntry(source);
@@ -2244,6 +2451,8 @@ export namespace main {
 	        this.lastOpened = source["lastOpened"];
 	        this.openCount = source["openCount"];
 	        this.pinned = source["pinned"];
+	        this.profile = source["profile"];
+	        this.lastProfile = source["lastProfile"];
 	    }
 	}
 	export class ProjectMetricsView {
@@ -2587,6 +2796,7 @@ export namespace main {
 	    name: string;
 	    model: string;
 	    warning?: string;
+	    profile: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new SessionInfo(source);
@@ -2598,6 +2808,7 @@ export namespace main {
 	        this.name = source["name"];
 	        this.model = source["model"];
 	        this.warning = source["warning"];
+	        this.profile = source["profile"];
 	    }
 	}
 	

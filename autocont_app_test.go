@@ -223,7 +223,7 @@ func TestLaunchSetsCommanderTag(t *testing.T) {
 	ch := &captureHost{}
 	a.host = ch
 	m, _ := a.cfg.Model("claude-opus-4-8")
-	info, err := a.startSession("/tmp/p", m, nil)
+	info, err := a.startSession("/tmp/p", m, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func TestLaunchSetsCommanderTag(t *testing.T) {
 	if rec, _ := a.windows.Get(info.WindowID); rec.Tag != tag {
 		t.Fatalf("window state tag %q, want %q", rec.Tag, tag)
 	}
-	if _, err := a.startSession("/tmp/p", m, nil); err != nil {
+	if _, err := a.startSession("/tmp/p", m, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if ch.launched[1].Env["COMMANDER_TAG"] == tag {

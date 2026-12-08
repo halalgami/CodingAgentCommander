@@ -7,7 +7,7 @@
   import { TitleBarDoubleClick, TakeStartupErrors } from "../wailsjs/go/main/App.js";
   import { onTitlebarDblClick } from "./lib/titlebar.js";
   import { gaveUpText } from "./lib/autocont.js";
-  import { app, loadAll, refresh, markFinished, reloadModels, toast, openSettings } from "./lib/stores.svelte.js";
+  import { app, loadAll, refresh, markFinished, reloadModels, toast, openSettings, capabilityNotice, loadProfiles } from "./lib/stores.svelte.js";
   import Sidebar from "./lib/components/Sidebar.svelte";
   import SidebarCompanion from "./lib/companion/SidebarCompanion.svelte";
   import PackGenPanel from "./lib/companion/PackGenPanel.svelte";
@@ -23,6 +23,8 @@
   import Terminal from "./lib/Terminal.svelte";
   import Toast from "./lib/components/Toast.svelte";
   import ProvidersDrawer from "./lib/components/ProvidersDrawer.svelte";
+  import CapabilitiesDrawer from "./lib/components/CapabilitiesDrawer.svelte";
+  import ProfileEditor from "./lib/components/ProfileEditor.svelte";
   import ModelsDrawer from "./lib/components/ModelsDrawer.svelte";
   import SettingsDrawer from "./lib/components/SettingsDrawer.svelte";
   import UsageDrawer from "./lib/components/UsageDrawer.svelte";
@@ -36,6 +38,7 @@
   import DocsLibrary from "./lib/components/DocsLibrary.svelte";
   import { openDoc, openDocsList } from "./lib/docview.svelte.js";
   import LaunchConfirmModal from "./lib/components/LaunchConfirmModal.svelte";
+  import RetiredWarnModal from "./lib/components/RetiredWarnModal.svelte";
   import ChatLogView from "./lib/components/ChatLogView.svelte";
   import PreflightModal from "./lib/components/PreflightModal.svelte";
   import AboutModal from "./lib/components/AboutModal.svelte";
@@ -55,6 +58,7 @@
     EventsOn("menu:about", () => (app.about = true));
     EventsOn("models:updated", () => reloadModels());
     EventsOn("app:error", (msg) => toast(msg, "error"));
+    EventsOn("capability:notice", (n) => capabilityNotice(n));
     setNewRoomHandler((r) => toast(`${r.name} room is now on this machine.`, "info", { label: "Open", run: () => openPanelFor(r.id, true) }));
     initRooms();
     EventsOn("session:autocont-gaveup", (e) => toast(gaveUpText(e)));
@@ -71,6 +75,7 @@
     initTheme();
     initPrefs();
     loadAll();
+    loadProfiles();
     initDash();
     initRaidPack();
     initMotion();
@@ -126,6 +131,7 @@
       <button data-testid="open-about" onclick={() => (app.about = true)}>About</button>
       <button data-testid="open-providers" onclick={() => (app.drawer = "providers")}>Providers</button>
       <button data-testid="open-models" onclick={() => (app.drawer = "models")}>Models</button>
+      <button data-testid="open-capabilities" onclick={() => (app.drawer = "capabilities")}>Capabilities</button>
       <button data-testid="open-usage" onclick={() => (app.drawer = "usage")}>Usage</button>
       <button data-testid="open-rooms" aria-haspopup="dialog" aria-expanded={rooms.switcher} onclick={() => (rooms.switcher = !rooms.switcher)}>Rooms{#if roomsUnread()}<span class="rbadge" data-testid="rooms-badge">{roomsUnread()}</span>{/if}{#if roomsQueued()}<span class="rqueued" data-testid="rooms-queued-dot" title="Something you sent is only on this machine">●</span>{/if}</button>
       <button data-testid="open-settings" onclick={() => openSettings()}>Settings</button>
@@ -190,6 +196,8 @@
   <!-- drawers / palette / toasts mount here in Tasks 5-8 -->
   {#if app.drawer === "providers"}<ProvidersDrawer />{/if}
   {#if app.drawer === "models"}<ModelsDrawer />{/if}
+  {#if app.drawer === "capabilities"}<CapabilitiesDrawer />{/if}
+  {#if app.drawer === "profile-editor"}<ProfileEditor />{/if}
   {#if app.drawer === "settings"}<SettingsDrawer />{/if}
   {#if app.drawer === "usage"}<UsageDrawer />{/if}
   {#if rooms.switcher}<RoomSwitcher onclose={() => (rooms.switcher = false)} />{/if}
@@ -200,6 +208,7 @@
   {#if app.drawer === "docs"}<DocsLibrary />{/if}
   <CommandPalette />
   <LaunchConfirmModal />
+  <RetiredWarnModal />
   <ChatLogView />
   <PreflightModal />
   <AboutModal />

@@ -304,6 +304,13 @@
 <aside data-testid="sidebar" bind:this={aside}>
   <LaunchPanel />
   <button class="dash-entry" class:on={isHome()} data-testid="sidebar-dashboard" onclick={goHome}>▦ Dashboard</button>
+  {#if app.launching}
+    <div class="pending" data-testid="launch-pending" role="status" aria-live="polite">
+      <span class="spin" aria-hidden="true"></span>
+      <span>{app.launching.resume ? "Resuming" : "Starting"} {app.launching.folder.split("/").filter(Boolean).pop()}…</span>
+      {#if app.launching.routed}<span class="why">the first routed session also starts the model proxy</span>{/if}
+    </div>
+  {/if}
   <ul class="sessions" data-testid="session-list" bind:this={listEl} class:dragging-list={drag?.active}>
     {#each sections as sec (sec.key)}
       {#if sec.group}
@@ -481,4 +488,17 @@
     color: var(--text-1); padding: 6px 10px; cursor: pointer; font-size: var(--fs-1);
   }
   .dash-entry:hover, .dash-entry.on { color: var(--text-0); border-color: var(--accent-dim); }
+  .pending {
+    display: grid; grid-template-columns: 14px 1fr; gap: 2px 8px; align-items: center;
+    margin: var(--sp-2) 0; padding: 8px 10px; border: 1px dashed var(--accent-dim);
+    border-radius: var(--r-2); color: var(--text-0); font-size: var(--fs-1);
+  }
+  .pending .why { grid-column: 2; color: var(--text-2); font-size: var(--fs-0); }
+  .spin {
+    width: 10px; height: 10px; border-radius: 50%;
+    border: 2px solid var(--accent-dim); border-top-color: var(--accent);
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 </style>

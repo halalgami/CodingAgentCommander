@@ -2,6 +2,7 @@
   import GroupCaret from "./GroupCaret.svelte";
   import Drawer from "./Drawer.svelte";
   import { catalogGroups, toggleProviderGroup } from "../modelGroupState.svelte.js";
+  import { discoverRowState } from "../ollama-discover.js";
   import { app, addModel, removeModel, setModelAutoContinue, toast, discoverBedrock, discoverZen, discoverOllama, refreshNativeModels, providerLabel } from "../stores.svelte.js";
   import { autoTitle } from "../autocont.js";
 
@@ -11,6 +12,18 @@
   let discBusy = $state({});    // type -> bool
   let secErr = $state({});      // type -> inline error
   let manual = $state({});      // type -> manual upstream/id input
+  // Bedrock discovery scope: "geo" (default) or "global". Resets to geo each
+  // time the drawer opens — the residency-safe choice is never remembered away.
+  let bedrockScope = $state("geo");
+  // geoName names the geo option for the provider's region: "US" for us-*.
+  function geoName(region) {
+    const r = region || "us-east-1";
+    if (r.startsWith("us-gov-")) return "US GovCloud";
+    if (r.startsWith("us-")) return "US";
+    if (r.startsWith("eu-")) return "EU";
+    if (r.startsWith("ap-")) return "APAC";
+    return "Geo";
+  }
   let native = $state({ id: "", label: "" });
 
   const definedProviders = $derived(app.providers.filter((p) => p.defined));
@@ -18,6 +31,25 @@
 
   async function remove(id) {
     try { await removeModel(id); } catch (e) { secErr.list = "" + e; }
+  }
+
+  // Ollama discovery helpers (phase B): which rows can be added, and the
+  // retired rows the user can clear in one go.
+  const ollamaUpstreams = $derived((app.catalog || []).filter((m) => m.provider === "ollama-cloud").map((m) => m.upstream));
+  const retiredOllama = $derived((app.catalog || []).filter((m) => m.provider === "ollama-cloud" && m.retired));
+  function rowState(p, m) {
+    return p.type === "ollama-cloud" ? discoverRowState(m, ollamaUpstreams)
+      : { disabled: false, reason: "", badges: [], added: false };
+  }
+  function selectable(p, m) { const s = rowState(p, m); return !s.disabled && !s.added; }
+  function newCount(p) { return (disc[p.type] || []).filter((m) => selectable(p, m)).length; }
+  // In-app confirmation: Wails on macOS silently cancels window.confirm.
+  let confirmRetired = $state(false);
+  async function removeAllRetired() {
+    confirmRetired = false;
+    for (const m of retiredOllama.slice()) {
+      try { await removeModel(m.id); } catch (e) { secErr.list = "" + e; return; }
+    }
   }
 
   async function addNative() {
@@ -41,7 +73,7 @@
     secErr[p.type] = ""; discBusy[p.type] = true; disc[p.type] = []; discSel[p.type] = {};
     try {
       if (p.type === "bedrock") {
-        disc[p.type] = await discoverBedrock(p.region);
+        disc[p.type] = await discoverBedrock(p.region, bedrockScope);
         if (!disc[p.type].length) secErr[p.type] = "No invokable tool-capable models found (enable model access in the AWS console).";
       } else if (p.type === "ollama-cloud") {
         // The backend already computed id and upstream — deriving them here
@@ -63,7 +95,11 @@
         if (!discSel[p.type]?.[m.id]) continue;
         await addModel({ id: m.id, label: m.label, provider: p.type,
           upstream: m.upstream, apiBase: "", keyEnv: "",
-          region: m.region || "" });
+          region: m.region || "",
+          maxInputTokens: m.maxInputTokens || m.contextLength || 0, maxOutputTokens: m.maxOutputTokens || 0,
+          thinkingLevels: m.thinkingLevels || [], thinkingDefault: m.thinkingDefault || "",
+          capabilities: m.capabilities || (p.type === "bedrock"
+            ? ["tools"].concat(m.vision ? ["vision"] : []) : []) });
       }
       disc[p.type] = []; discSel[p.type] = {};
     } catch (e) { secErr[p.type] = "" + e; }
@@ -73,7 +109,7 @@
     secErr[p.type] = "";
     const up = (manual[p.type] || "").trim();
     if (!up) return;
-    const id = up.replace(/^(openai|bedrock)\//, "").replace(/[.:\/ ]/g, "-").toLowerCase();
+    const id = up.replace(/^(openai|bedrock)\//, "").replace(/^converse\//, "").replace(/[.:\/ ]/g, "-").toLowerCase();
     try {
       await addModel({
         id,
@@ -92,13 +128,13 @@
   }
 
   function allDiscovered(p) {
-    const list = disc[p.type] || [];
+    const list = (disc[p.type] || []).filter((m) => selectable(p, m));
     return list.length > 0 && list.every((m) => discSel[p.type]?.[m.id]);
   }
 
   function toggleAllDiscovered(p, checked) {
     const sel = {};
-    for (const m of disc[p.type] || []) sel[m.id] = checked;
+    for (const m of disc[p.type] || []) sel[m.id] = checked && selectable(p, m);
     discSel[p.type] = sel;
   }
 </script>
@@ -119,6 +155,7 @@
         {#each g.models as m (m.id)}
           <li class="model">
             <span>{m.displayLabel || m.id}</span>
+            {#if m.retired}<span class="retired" data-testid="model-retired-{m.id}">No longer served by Ollama (at last Discover)</span>{/if}
             <span class="acts">
               <button class="icon auto" class:default={!m.autoContinueSet} data-testid="model-autocont-{m.id}"
                 aria-pressed={m.autoContinue} disabled={!m.autoContinueReady} title={autoTitle(m)}
@@ -149,8 +186,35 @@
 
   {#each definedProviders as p (p.type)}
     <section data-testid="models-section-{p.type}">
-      <h3>{providerLabel(p.type)}</h3>
+      <h3>{providerLabel(p.type)}
+        {#if p.type === "ollama-cloud" && disc[p.type]?.length && newCount(p)}<span class="newcount" data-testid="ollama-new-count">{newCount(p)} new</span>{/if}
+      </h3>
+      {#if p.type === "ollama-cloud" && retiredOllama.length}
+        <button class="danger" data-testid="remove-all-retired" onclick={() => (confirmRetired = true)}>Remove all retired ({retiredOllama.length})</button>
+        {#if confirmRetired}
+          <div class="confirmbox" data-testid="remove-retired-confirm">
+            <p>Remove {retiredOllama.length} model(s) Ollama no longer lists?</p>
+            <ul>{#each retiredOllama as m (m.id)}<li class="mono">{m.displayLabel || m.label || m.id}</li>{/each}</ul>
+            <button class="danger" data-testid="remove-retired-yes" onclick={removeAllRetired}>Remove</button>
+            <button data-testid="remove-retired-no" onclick={() => (confirmRetired = false)}>Cancel</button>
+          </div>
+        {/if}
+      {/if}
       <div class="form">
+        {#if p.type === "bedrock"}
+          <!-- Which cross-region profiles Discover offers. Geo keeps requests in
+               the region's geography (US for us-*); Global may route to any
+               commercial Region. Models already added keep the profile they
+               were added with. -->
+          <label class="scope" title="Geo keeps requests inside the region's geography. Global may route them to any commercial AWS Region.">
+            Cross-region
+            <select data-testid="discover-scope-bedrock" bind:value={bedrockScope}
+              onchange={() => { disc.bedrock = []; discSel.bedrock = {}; }}>
+              <option value="geo">{geoName(p.region)} (default)</option>
+              <option value="global">Global</option>
+            </select>
+          </label>
+        {/if}
         <button data-testid="discover-{p.type}"
           disabled={discBusy[p.type]} onclick={() => discover(p)}>
           {discBusy[p.type] ? "Discovering…" : "Discover models"}
@@ -164,9 +228,13 @@
               <span>Select all</span>
             </label>
             {#each disc[p.type] as m (m.id)}
-              <label class="discrow" class:anthropic={m.anthropic}>
-                <input type="checkbox" bind:checked={discSel[p.type][m.id]} />
+              {@const st = rowState(p, m)}
+              <label class="discrow" class:anthropic={m.anthropic} class:off={st.disabled || st.added} title={st.reason}>
+                <input type="checkbox" bind:checked={discSel[p.type][m.id]} disabled={st.disabled || st.added} />
                 <span>{m.label}</span>
+                {#each st.badges as b (b)}<span class="badge">{b}</span>{/each}
+                {#if st.added}<span class="dimtag">added</span>{/if}
+                {#if st.disabled}<span class="dimtag">{st.reason}</span>{/if}
               </label>
             {/each}
             <button onclick={() => addSelected(p)}>Add selected</button>
@@ -196,6 +264,7 @@
 </Drawer>
 
 <style>
+  .scope { display: flex; align-items: center; gap: var(--sp-2); }
   .catalog { list-style: none; margin: 0 0 var(--sp-4); padding: 0; }
   .catalog li {
     display: flex; justify-content: space-between; align-items: center;
@@ -244,6 +313,14 @@
   }
   .discrow { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-0); color: var(--text-1); cursor: pointer; }
   .discrow.anthropic span { color: var(--accent); }
+  .discrow.off { opacity: 0.6; cursor: default; }
+  .discrow .badge { font-size: 10px; padding: 0 5px; border-radius: 8px; border: 1px solid var(--border-0); color: var(--text-1); }
+  .discrow .dimtag { color: var(--text-2); font-size: 10px; }
+  .newcount { margin-left: var(--sp-2); font-size: var(--fs-0); color: var(--accent); font-weight: 400; }
+  .retired { color: var(--warn); font-size: var(--fs-0); margin-left: var(--sp-2); }
+  .confirmbox { border: 1px solid var(--border-0); border-radius: var(--r-2); padding: var(--sp-2); margin: var(--sp-2) 0; font-size: var(--fs-1); }
+  .confirmbox p { margin: 0 0 var(--sp-1); }
+  .confirmbox ul { margin: 0 0 var(--sp-2); padding-left: var(--sp-4); color: var(--text-1); }
   .discrow.select-all { padding-bottom: var(--sp-1); margin-bottom: 2px; border-bottom: 1px solid var(--border-0); font-weight: 600; }
   .err { color: var(--crit); font-size: var(--fs-1); margin: 0; }
   .dim { color: var(--text-2); font-size: var(--fs-0); margin: 0; }

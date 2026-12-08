@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +16,9 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/halalgami/CodingAgentCommander/internal/anthropic"
+	"github.com/halalgami/CodingAgentCommander/internal/bedrock"
 	"github.com/halalgami/CodingAgentCommander/internal/config"
+	"github.com/halalgami/CodingAgentCommander/internal/ollama"
 	"github.com/halalgami/CodingAgentCommander/internal/secrets"
 	"github.com/halalgami/CodingAgentCommander/internal/tmux"
 )
@@ -361,7 +364,7 @@ func TestLaunchRoutedMissingKeyErrorsEarly(t *testing.T) {
 	}
 	// kimi-k2.7-code is routed and has no key → must error WITHOUT starting the router
 	// or launching tmux.
-	_, err := a.LaunchSession(t.TempDir(), "kimi-k2.7-code", false, false)
+	_, err := a.LaunchSession(t.TempDir(), "kimi-k2.7-code", false, "", false, false)
 	if err == nil {
 		t.Fatal("expected error launching routed model with no key")
 	}
@@ -605,7 +608,7 @@ func TestStartSessionNative(t *testing.T) {
 	ch := &captureHost{}
 	a.host = ch
 	m, _ := a.cfg.Model("claude-opus-4-8")
-	info, err := a.startSession("/tmp/p", m, nil)
+	info, err := a.startSession("/tmp/p", m, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -762,7 +765,7 @@ func TestEnableRemoteControlNativeSendsSlashCommand(t *testing.T) {
 	}
 	ch := &captureHost{}
 	a.host = ch
-	s, err := a.LaunchSession(t.TempDir(), "claude-opus-4-8", false, false)
+	s, err := a.LaunchSession(t.TempDir(), "claude-opus-4-8", false, "", false, false)
 	if err != nil {
 		t.Fatalf("launch: %v", err)
 	}
@@ -807,7 +810,7 @@ func TestLaunchSessionRemoteControlFlagAppendsArg(t *testing.T) {
 	}
 	ch := &captureHost{}
 	a.host = ch
-	if _, err := a.LaunchSession(t.TempDir(), "claude-opus-4-8", true, false); err != nil {
+	if _, err := a.LaunchSession(t.TempDir(), "claude-opus-4-8", true, "", false, false); err != nil {
 		t.Fatalf("launch: %v", err)
 	}
 	if len(ch.launched) != 1 {
@@ -827,7 +830,7 @@ func TestLaunchSessionRemoteControlRejectsRouted(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.host = &captureHost{}
-	if _, err := a.LaunchSession(t.TempDir(), "kimi-k2.7-code", true, false); err == nil {
+	if _, err := a.LaunchSession(t.TempDir(), "kimi-k2.7-code", true, "", false, false); err == nil {
 		t.Fatal("expected pre-launch error for routed + RC")
 	}
 }
@@ -842,7 +845,7 @@ func TestSwapCarriesRemoteControlToNativeTarget(t *testing.T) {
 	}
 	ch := &captureHost{}
 	a.host = ch
-	s, err := a.LaunchSession(t.TempDir(), "claude-opus-4-8", true, false)
+	s, err := a.LaunchSession(t.TempDir(), "claude-opus-4-8", true, "", false, false)
 	if err != nil {
 		t.Fatalf("launch: %v", err)
 	}
@@ -1018,7 +1021,7 @@ func TestStartSessionClearsEveryManagedEnvVar(t *testing.T) {
 	ch := &captureHost{}
 	a.host = ch
 	m, _ := a.cfg.Model("claude-opus-4-8")
-	if _, err := a.startSession("/tmp/p", m, nil); err != nil {
+	if _, err := a.startSession("/tmp/p", m, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(ch.launched) != 1 {
@@ -1503,7 +1506,7 @@ func TestResumeLaunchDoesNotAddSessionID(t *testing.T) {
 	ch := &captureHost{}
 	a.host = ch
 	m, _ := a.cfg.Model("claude-opus-4-8")
-	if _, err := a.startSession("/tmp/p", m, []string{"--resume", "abc"}); err != nil {
+	if _, err := a.startSession("/tmp/p", m, []string{"--resume", "abc"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	cmd := strings.Join(ch.launched[0].Command, " ")
@@ -1570,6 +1573,222 @@ func TestTakeBeforeHoldNeverSwallowsErrors(t *testing.T) {
 	a.reportError("after")
 	if len(fe.events) != 1 || fe.events[0] != "app:error" {
 		t.Fatalf("error swallowed: %v", fe.events)
+	}
+}
+
+// Bedrock Discover backfills catalog rows added before limits and
+// capabilities existed: limits only where zero, capabilities refreshed.
+func TestMergeBedrockMetadata(t *testing.T) {
+	keyring.MockInit()
+	a := NewApp()
+	a.configPath = filepath.Join(t.TempDir(), "config.toml")
+	a.cfg = config.Config{
+		TmuxSession: "commander", DefaultModel: "claude-opus-5-5",
+		Models: []config.Model{
+			{ID: "claude-opus-5-5", Provider: config.ProviderAnthropic},
+			{ID: "ergo", Provider: config.ProviderBedrock, Upstream: "bedrock/converse/us.amazon.ergo-1.0"},
+			{ID: "qwen-vl", Provider: config.ProviderBedrock, Upstream: "bedrock/qwen.qwen3-vl-235b-a22b", MaxInputTokens: 99},
+			{ID: "other", Provider: config.ProviderBedrock, Upstream: "bedrock/converse/amazon.nova-pro-v1:0"},
+		},
+	}
+	found := []bedrock.Model{
+		{Upstream: "bedrock/converse/global.amazon.ergo-1.0", MaxInputTokens: 1048576, MaxOutputTokens: 131072},
+		{Upstream: "bedrock/converse/qwen.qwen3-vl-235b-a22b", MaxInputTokens: 256_000, MaxOutputTokens: 8_000, Vision: true},
+	}
+	if err := a.mergeBedrockMetadata(found); err != nil {
+		t.Fatalf("mergeBedrockMetadata: %v", err)
+	}
+	ergo, _ := a.cfg.Model("ergo")
+	if ergo.MaxInputTokens != 1048576 || ergo.MaxOutputTokens != 131072 {
+		t.Errorf("ergo limits not backfilled: %+v", ergo)
+	}
+	if strings.Join(ergo.Capabilities, ",") != "tools" {
+		t.Errorf("ergo capabilities = %v, want [tools] (text-only)", ergo.Capabilities)
+	}
+	vl, _ := a.cfg.Model("qwen-vl")
+	if vl.MaxInputTokens != 99 {
+		t.Errorf("a stored limit was overwritten: %d", vl.MaxInputTokens)
+	}
+	if strings.Join(vl.Capabilities, ",") != "tools,vision" {
+		t.Errorf("qwen-vl capabilities = %v", vl.Capabilities)
+	}
+	other, _ := a.cfg.Model("other")
+	if other.MaxInputTokens != 0 || len(other.Capabilities) != 0 {
+		t.Errorf("an undiscovered row changed: %+v", other)
+	}
+	if _, err := os.Stat(a.configPath); err != nil {
+		t.Errorf("merge not persisted: %v", err)
+	}
+}
+
+// ollamaMergeApp returns an App whose catalog holds the given Ollama rows
+// (name -> stored MaxInputTokens) plus one Bedrock row.
+func ollamaMergeApp(t *testing.T, rows map[string]int) *App {
+	t.Helper()
+	keyring.MockInit()
+	a := NewApp()
+	a.configPath = filepath.Join(t.TempDir(), "config.toml")
+	a.cfg = config.Config{TmuxSession: "commander", DefaultModel: "claude-opus-5-5",
+		Models: []config.Model{{ID: "claude-opus-5-5", Provider: config.ProviderAnthropic},
+			{ID: "ergo", Provider: config.ProviderBedrock, Upstream: "bedrock/converse/us.amazon.ergo-1.0"}}}
+	for name, in := range rows {
+		up := config.NormalizeOllamaUpstream(name)
+		a.cfg.Models = append(a.cfg.Models, config.Model{ID: config.OllamaCatalogID(up), Provider: config.ProviderOllama, Upstream: up, MaxInputTokens: in})
+	}
+	return a
+}
+
+func ollamaRow(t *testing.T, a *App, name string) config.Model {
+	t.Helper()
+	m, ok := a.cfg.Model(config.OllamaCatalogID(config.NormalizeOllamaUpstream(name)))
+	if !ok {
+		t.Fatalf("row %s missing", name)
+	}
+	return m
+}
+
+func ollamaListing(names ...string) []ollama.Model {
+	out := []ollama.Model{}
+	for _, n := range names {
+		out = append(out, ollama.Model{ID: n})
+	}
+	return out
+}
+
+var glmInfo = ollama.Info{ContextLength: 1048576, Capabilities: []string{"completion", "thinking", "tools"}, ThinkingLevels: []string{"low", "high", "max"}, ThinkingDefault: "max"}
+
+func TestRefreshOllamaBackfills(t *testing.T) {
+	a := ollamaMergeApp(t, map[string]int{"glm-5.3": 0, "kimi-k3": 0})
+	if err := a.mergeOllamaMetadata(ollamaListing("glm-5.3", "kimi-k3"), map[string]ollama.Info{"glm-5.3": glmInfo}); err != nil {
+		t.Fatal(err)
+	}
+	m := ollamaRow(t, a, "glm-5.3")
+	if m.MaxInputTokens != 1048576 || strings.Join(m.Capabilities, ",") != "completion,thinking,tools" ||
+		strings.Join(m.ThinkingLevels, ",") != "low,high,max" || m.ThinkingDefault != "max" || m.Retired {
+		t.Errorf("glm-5.3 not backfilled: %+v", m)
+	}
+	if _, err := os.Stat(a.configPath); err != nil {
+		t.Errorf("not persisted: %v", err)
+	}
+}
+
+func TestRefreshOllamaKeepsStoredLimit(t *testing.T) {
+	a := ollamaMergeApp(t, map[string]int{"glm-5.3": 99, "kimi-k3": 0})
+	a.mergeOllamaMetadata(ollamaListing("glm-5.3", "kimi-k3"), map[string]ollama.Info{"glm-5.3": glmInfo})
+	if m := ollamaRow(t, a, "glm-5.3"); m.MaxInputTokens != 99 || len(m.ThinkingLevels) != 3 {
+		t.Errorf("stored limit overwritten or levels missing: %+v", m)
+	}
+}
+
+func TestRefreshOllamaMarksRetired(t *testing.T) {
+	rows := map[string]int{"glm-5.3": 0, "kimi-k3": 0, "gpt-oss:120b": 0, "deepseek-v4.1-flash": 0,
+		"minimax-m2.7": 0, "mistral-large-3:675b": 0, "nemotron-3-nano:30b": 0}
+	a := ollamaMergeApp(t, rows)
+	if err := a.mergeOllamaMetadata(ollamaListing("glm-5.3", "kimi-k3", "gpt-oss:120b", "deepseek-v4.1-flash"), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"minimax-m2.7", "mistral-large-3:675b", "nemotron-3-nano:30b"} {
+		if !ollamaRow(t, a, n).Retired {
+			t.Errorf("%s should be retired", n)
+		}
+	}
+	if ollamaRow(t, a, "glm-5.3").Retired {
+		t.Error("a listed model must not be retired")
+	}
+}
+
+func TestRefreshOllamaClearsRetired(t *testing.T) {
+	a := ollamaMergeApp(t, map[string]int{"glm-5.3": 0, "kimi-k3": 0})
+	for i := range a.cfg.Models {
+		a.cfg.Models[i].Retired = a.cfg.Models[i].Provider == config.ProviderOllama
+	}
+	a.mergeOllamaMetadata(ollamaListing("glm-5.3", "kimi-k3"), nil)
+	if ollamaRow(t, a, "glm-5.3").Retired || ollamaRow(t, a, "kimi-k3").Retired {
+		t.Error("models listed again must lose the retired flag")
+	}
+}
+
+func TestRefreshOllamaPartialShowFailure(t *testing.T) {
+	a := ollamaMergeApp(t, map[string]int{"glm-5.3": 0, "kimi-k3": 262144})
+	for i := range a.cfg.Models {
+		if a.cfg.Models[i].ID == config.OllamaCatalogID("ollama_chat/kimi-k3") {
+			a.cfg.Models[i].Capabilities = []string{"tools", "vision"}
+			a.cfg.Models[i].ThinkingLevels = []string{"off", "low"}
+		}
+	}
+	a.mergeOllamaMetadata(ollamaListing("glm-5.3", "kimi-k3"), map[string]ollama.Info{"glm-5.3": glmInfo})
+	k := ollamaRow(t, a, "kimi-k3")
+	if k.MaxInputTokens != 262144 || strings.Join(k.Capabilities, ",") != "tools,vision" || strings.Join(k.ThinkingLevels, ",") != "off,low" || k.Retired {
+		t.Errorf("a row whose show failed changed: %+v", k)
+	}
+}
+
+func TestRefreshOllamaSuspiciousListing(t *testing.T) {
+	a := ollamaMergeApp(t, map[string]int{"glm-5.3": 0, "kimi-k3": 0, "gpt-oss:120b": 0, "gemma4:31b": 0})
+	err := a.mergeOllamaMetadata(ollamaListing("glm-5.3"), map[string]ollama.Info{"glm-5.3": glmInfo})
+	if !errors.Is(err, errIncompleteOllamaListing) {
+		t.Fatalf("err = %v, want errIncompleteOllamaListing", err)
+	}
+	for _, n := range []string{"kimi-k3", "gpt-oss:120b", "gemma4:31b", "glm-5.3"} {
+		if m := ollamaRow(t, a, n); m.Retired || m.MaxInputTokens != 0 {
+			t.Errorf("%s changed after an incomplete listing: %+v", n, m)
+		}
+	}
+	if err := a.mergeOllamaMetadata(ollamaListing(), nil); !errors.Is(err, errIncompleteOllamaListing) {
+		t.Errorf("an empty listing must count as incomplete, got %v", err)
+	}
+}
+
+func TestRefreshOllamaLatestTag(t *testing.T) {
+	a := ollamaMergeApp(t, map[string]int{"glm-5.3": 0, "kimi-k3:latest": 0})
+	a.mergeOllamaMetadata(ollamaListing("glm-5.3:latest", "kimi-k3"), map[string]ollama.Info{"glm-5.3:latest": glmInfo})
+	if m := ollamaRow(t, a, "glm-5.3"); m.Retired || m.MaxInputTokens != 1048576 {
+		t.Errorf("glm-5.3 vs glm-5.3:latest not matched: %+v", m)
+	}
+	if ollamaRow(t, a, "kimi-k3:latest").Retired {
+		t.Error("kimi-k3:latest vs kimi-k3 not matched")
+	}
+}
+
+func TestRefreshOllamaIgnoresOtherProviders(t *testing.T) {
+	a := ollamaMergeApp(t, map[string]int{"glm-5.3": 0})
+	a.mergeOllamaMetadata(ollamaListing("glm-5.3"), map[string]ollama.Info{"glm-5.3": glmInfo})
+	if m, _ := a.cfg.Model("ergo"); m.Retired || m.MaxInputTokens != 0 || len(m.ThinkingLevels) != 0 {
+		t.Errorf("a Bedrock row changed: %+v", m)
+	}
+}
+
+// Review fix: the incomplete-listing guard must not get stuck. A small
+// catalog whose models really retired is trusted (non-empty listing), and
+// rows already marked retired don't count against completeness.
+func TestRefreshOllamaSmallCatalogRetires(t *testing.T) {
+	a := ollamaMergeApp(t, map[string]int{"glm-5.2": 0, "minimax-m2.7": 0, "kimi-k2.6": 0})
+	if err := a.mergeOllamaMetadata(ollamaListing("kimi-k2.6", "glm-5.3", "deepseek-v4.1-flash"), nil); err != nil {
+		t.Fatalf("a non-empty listing for a small catalog was refused: %v", err)
+	}
+	if !ollamaRow(t, a, "glm-5.2").Retired || !ollamaRow(t, a, "minimax-m2.7").Retired {
+		t.Error("really retired rows in a small catalog must be flagged")
+	}
+	one := ollamaMergeApp(t, map[string]int{"minimax-m2.7": 0})
+	if err := one.mergeOllamaMetadata(ollamaListing("glm-5.3"), nil); err != nil || !ollamaRow(t, one, "minimax-m2.7").Retired {
+		t.Errorf("a single retired row must be flaggable: err=%v", err)
+	}
+}
+
+func TestRefreshOllamaAlreadyRetiredDontBlock(t *testing.T) {
+	a := ollamaMergeApp(t, map[string]int{"a1": 0, "a2": 0, "a3": 0, "a4": 0, "a5": 0, "r1": 0, "r2": 0, "r3": 0, "r4": 0, "r5": 0, "r6": 0})
+	for i := range a.cfg.Models {
+		if strings.HasPrefix(a.cfg.Models[i].Upstream, "ollama_chat/r") {
+			a.cfg.Models[i].Retired = true
+		}
+	}
+	// 6 of 11 rows are missing, but all 6 were already retired: the active
+	// rows (a1..a4 listed, a5 newly missing) are what decide completeness.
+	if err := a.mergeOllamaMetadata(ollamaListing("a1", "a2", "a3", "a4"), nil); err != nil {
+		t.Fatalf("already-retired rows blocked the merge: %v", err)
+	}
+	if !ollamaRow(t, a, "a5").Retired {
+		t.Error("a5 should be newly retired")
 	}
 }
 

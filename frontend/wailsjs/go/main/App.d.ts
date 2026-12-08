@@ -11,6 +11,7 @@ import {bedrock} from '../models';
 import {zen} from '../models';
 import {stats} from '../models';
 import {router} from '../models';
+import {config} from '../models';
 import {progress} from '../models';
 import {sidebar} from '../models';
 
@@ -72,6 +73,8 @@ export function DeleteCompanionPack(arg1:string):Promise<void>;
 
 export function DeleteLedger():Promise<void>;
 
+export function DeleteProfile(arg1:string):Promise<void>;
+
 export function DeleteRaidPack(arg1:string):Promise<void>;
 
 export function DeliverToWaiting(arg1:string,arg2:string):Promise<void>;
@@ -80,7 +83,7 @@ export function DependencyStatus():Promise<Array<deps.Tool>>;
 
 export function DiscardPackGen():Promise<void>;
 
-export function DiscoverBedrockModels(arg1:string):Promise<Array<bedrock.Model>>;
+export function DiscoverBedrockModels(arg1:string,arg2:string):Promise<Array<bedrock.Model>>;
 
 export function DiscoverOllamaModels():Promise<Array<main.OllamaModel>>;
 
@@ -118,6 +121,8 @@ export function GitHead(arg1:string):Promise<main.GitState>;
 
 export function GrantThread(arg1:string,arg2:string):Promise<void>;
 
+export function HelperStatus():Promise<Array<main.HelperStatusView>>;
+
 export function HiddenRooms():Promise<Array<rooms.HiddenRoom>>;
 
 export function ImportCompanionPack():Promise<string>;
@@ -148,13 +153,17 @@ export function LastChat(arg1:string):Promise<transcripts.ChatInfo>;
 
 export function LastScreenshot():Promise<string>;
 
-export function LaunchSession(arg1:string,arg2:string,arg3:boolean,arg4:boolean):Promise<main.SessionInfo>;
+export function LaunchProfile(arg1:string,arg2:boolean):Promise<string>;
+
+export function LaunchSession(arg1:string,arg2:string,arg3:boolean,arg4:string,arg5:boolean,arg6:boolean):Promise<main.SessionInfo>;
 
 export function LeaveRoom(arg1:string):Promise<void>;
 
 export function LedgerStatus():Promise<main.LedgerStatus>;
 
 export function ListCompanionPacks():Promise<Array<main.PackSummary>>;
+
+export function ListProfiles():Promise<Array<main.ProfileView>>;
 
 export function ListProjectDocs(arg1:string):Promise<main.DocListing>;
 
@@ -224,6 +233,8 @@ export function PostRoomMessage(arg1:string,arg2:string,arg3:string,arg4:string,
 
 export function PowerState():Promise<main.PowerInfo>;
 
+export function ProfileSummary(arg1:string,arg2:string):Promise<main.ProfileSummaryView>;
+
 export function Progress():Promise<main.ProgressView>;
 
 export function ProjectMetrics(arg1:string):Promise<main.ProjectMetricsView>;
@@ -288,7 +299,7 @@ export function ResetRooms():Promise<void>;
 
 export function RestoreRoom(arg1:string):Promise<void>;
 
-export function ResumeSession(arg1:string,arg2:string,arg3:string,arg4:boolean,arg5:boolean):Promise<main.SessionInfo>;
+export function ResumeSession(arg1:string,arg2:string,arg3:string,arg4:boolean,arg5:string,arg6:boolean,arg7:boolean):Promise<main.SessionInfo>;
 
 export function RevealFolder(arg1:string):Promise<void>;
 
@@ -313,6 +324,8 @@ export function SaveClipboardImage(arg1:string,arg2:string):Promise<string>;
 export function SaveLoop(arg1:main.LoopSettings):Promise<main.Pack>;
 
 export function SavePackGen():Promise<main.PackGenState>;
+
+export function SaveProfile(arg1:config.Profile):Promise<void>;
 
 export function SaveRoomAttachment(arg1:string,arg2:string):Promise<string>;
 
@@ -339,6 +352,8 @@ export function SessionStats(arg1:string):Promise<main.SessionStats>;
 export function SetAsturlabSettings(arg1:rates.Settings):Promise<void>;
 
 export function SetCompanionKind(arg1:string):Promise<void>;
+
+export function SetDefaultProfile(arg1:string):Promise<void>;
 
 export function SetDeviceNetwork(arg1:string,arg2:string):Promise<void>;
 

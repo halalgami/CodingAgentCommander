@@ -1,0 +1,1 @@
+{"capabilities":["completion","thinking","tools","vision"],"details":{"family":"kimi"},"model_info":{"kimi.context_length":1048576},"modified_at":"2026-07-27T08:00:00-07:00","thinking":{"values":[false,"low","high","max"],"default":"max"}}

@@ -78,11 +78,11 @@ func LitellmBin() (string, error) {
 // Every failure is swallowed: this runs on the startup and shutdown paths, and
 // a machine that will not let us enumerate or kill processes is not a reason to
 // refuse to boot. The mechanism is per-OS — see reap_unix.go / reap_windows.go.
-func ReapStale(configPath string) {
+func ReapStale(configPath string) bool {
 	if configPath == "" {
-		return
+		return false
 	}
-	reapStale(configPath)
+	return reapStale(configPath)
 }
 
 // Running reports whether the proxy process has been started, not stopped, and

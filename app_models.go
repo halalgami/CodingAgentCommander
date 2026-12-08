@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -291,13 +292,75 @@ func (a *App) KeyStatus() []KeyInfo {
 }
 
 // DiscoverBedrockModels lists the text models the stored AWS credentials can
-// invoke in region (default us-east-1), for one-click add to the catalog. Reads
-// the AWS keys from the keychain — set them in Providers first.
-func (a *App) DiscoverBedrockModels(region string) ([]bedrock.Model, error) {
+// invoke in region (default us-east-1), for one-click add to the catalog. scope
+// picks the cross-region profiles offered: bedrock.ScopeGeo (the default — US
+// for a us-* region) or bedrock.ScopeGlobal. Reads the AWS keys from the
+// keychain — set them in Providers first.
+func (a *App) DiscoverBedrockModels(region, scope string) ([]bedrock.Model, error) {
 	ak, _ := secrets.Get(config.AWSAccessKeyEnv)
 	sk, _ := secrets.Get(config.AWSSecretKeyEnv)
 	token, _ := secrets.Get(config.AWSSessionTokenEnv) // optional
-	return bedrock.ListModels(a.ctx, ak, sk, token, region)
+	found, err := bedrock.ListModels(a.ctx, ak, sk, token, region, scope)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.mergeBedrockMetadata(found); err != nil {
+		a.reportError("Discovered Bedrock limits could not be saved: " + err.Error())
+	}
+	return found, nil
+}
+
+// mergeBedrockMetadata backfills catalog Bedrock rows that match a discovered
+// model (same base model id): limits only where none is stored, as
+// mergeAnthropic does, and capabilities refreshed, since they are upstream
+// facts rather than user edits. Rows that weren't discovered are untouched.
+// Persists before committing; nothing to do returns nil.
+func (a *App) mergeBedrockMetadata(found []bedrock.Model) error {
+	byBase := map[string]bedrock.Model{}
+	for _, f := range found {
+		byBase[config.BedrockBaseID(f.Upstream)] = f
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	next := a.cfg
+	next.Models = append([]config.Model{}, a.cfg.Models...)
+	changed := false
+	for i, m := range next.Models {
+		if m.Provider != config.ProviderBedrock {
+			continue
+		}
+		f, ok := byBase[config.BedrockBaseID(m.Upstream)]
+		if !ok {
+			continue
+		}
+		if m.MaxInputTokens == 0 && f.MaxInputTokens > 0 {
+			next.Models[i].MaxInputTokens = f.MaxInputTokens
+			next.Models[i].MaxOutputTokens = f.MaxOutputTokens
+			changed = true
+		}
+		caps := bedrockCapabilities(f)
+		if strings.Join(m.Capabilities, ",") != strings.Join(caps, ",") {
+			next.Models[i].Capabilities = caps
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	if err := config.Save(a.configPath, next); err != nil {
+		return err
+	}
+	a.cfg = next
+	return nil
+}
+
+// bedrockCapabilities lists a discovered Bedrock model's capabilities. Every
+// discovered model is tool-capable (discovery filters on that).
+func bedrockCapabilities(f bedrock.Model) []string {
+	if f.Vision {
+		return []string{"tools", "vision"}
+	}
+	return []string{"tools"}
 }
 
 // DiscoverZenModels lists the models the stored ZEN_KEY can use on the defined
@@ -320,6 +383,11 @@ type OllamaModel struct {
 	ID       string `json:"id"`
 	Label    string `json:"label"`
 	Upstream string `json:"upstream"`
+	// From /api/tags and /api/show; zero/empty when Ollama didn't say.
+	Capabilities    []string `json:"capabilities"`
+	ContextLength   int      `json:"contextLength"`
+	ThinkingLevels  []string `json:"thinkingLevels"`
+	ThinkingDefault string   `json:"thinkingDefault"`
 }
 
 // DiscoverOllamaModels lists the models Ollama Cloud currently serves, and
@@ -352,12 +420,130 @@ func (a *App) DiscoverOllamaModels() ([]OllamaModel, error) {
 	if err := ollama.VerifyKey(a.ctx, base, key); err != nil {
 		return nil, fmt.Errorf("%s was rejected by %s — the model list is public, but launching needs a valid key", config.OllamaKeyEnv, base)
 	}
+	names := make([]string, 0, len(found))
+	for _, m := range found {
+		names = append(names, m.ID)
+	}
+	infos := ollama.ShowAll(a.ctx, base, names)
+	if err := a.mergeOllamaMetadata(found, infos); err != nil {
+		a.reportError(err.Error())
+	}
 	out := make([]OllamaModel, 0, len(found))
 	for _, m := range found {
 		up := config.NormalizeOllamaUpstream(m.ID)
-		out = append(out, OllamaModel{ID: config.OllamaCatalogID(up), Label: m.Label, Upstream: up})
+		om := OllamaModel{ID: config.OllamaCatalogID(up), Label: m.Label, Upstream: up, Capabilities: m.Capabilities}
+		if info, ok := infos[m.ID]; ok {
+			om.ContextLength = info.ContextLength
+			om.ThinkingLevels = info.ThinkingLevels
+			om.ThinkingDefault = info.ThinkingDefault
+			if len(info.Capabilities) > 0 {
+				om.Capabilities = info.Capabilities
+			}
+		}
+		out = append(out, om)
 	}
 	return out, nil
+}
+
+// errIncompleteOllamaListing reports a listing that looks partial: empty, or
+// missing more than half of the provider's active (not yet retired) catalog
+// rows when there are at least minActiveForShrinkCheck of them. Nothing is
+// changed, so an Ollama incident can't mark working models retired.
+// minActiveForShrinkCheck: below this many active catalog rows, any non-empty
+// listing is trusted (a "more than half missing" test is meaningless there).
+const minActiveForShrinkCheck = 4
+
+var errIncompleteOllamaListing = errors.New("Ollama returned an incomplete model list; nothing was changed")
+
+// ollamaName is the upstream model name of an Ollama catalog row, with a
+// trailing ":latest" removed so "glm-5.3" and "glm-5.3:latest" compare equal.
+func ollamaName(upstream string) string {
+	n := strings.TrimPrefix(upstream, config.OllamaUpstreamPrefix)
+	return strings.TrimSuffix(n, ":latest")
+}
+
+// mergeOllamaMetadata applies a successful Ollama Cloud listing (found) and
+// the /api/show answers that came back (infos) to the catalog.
+func (a *App) mergeOllamaMetadata(found []ollama.Model, infos map[string]ollama.Info) error {
+	return a.mergeOllamaRows(config.ProviderOllama, found, infos)
+}
+
+// mergeOllamaRows is the merge for any Ollama-compatible provider's rows
+// (Ollama Cloud now; Ollama on this Mac in phase D):
+//   - listed and shown: fill MaxInputTokens only if 0; refresh capabilities,
+//     thinking levels and default; clear Retired.
+//   - listed, show failed: clear Retired; nothing else changes.
+//   - not listed: Retired, unless the listing looks incomplete, in which case
+//     nothing at all changes and errIncompleteOllamaListing is returned.
+//
+// Persists before committing.
+func (a *App) mergeOllamaRows(provider string, found []ollama.Model, infos map[string]ollama.Info) error {
+	listedNames := map[string]bool{}
+	shown := map[string]ollama.Info{}
+	for _, f := range found {
+		listedNames[ollamaName(f.ID)] = true
+	}
+	for name, info := range infos {
+		shown[ollamaName(name)] = info
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// Completeness is judged on rows not already retired, and only for a
+	// catalog big enough for "half missing" to mean an incident: a small
+	// catalog whose models really retired must still be flaggable.
+	active, missing := 0, 0
+	for _, m := range a.cfg.Models {
+		if m.Provider != provider || m.Retired {
+			continue
+		}
+		active++
+		if !listedNames[ollamaName(m.Upstream)] {
+			missing++
+		}
+	}
+	if len(found) == 0 || (active >= minActiveForShrinkCheck && missing*2 > active) {
+		return errIncompleteOllamaListing
+	}
+	next := a.cfg
+	next.Models = append([]config.Model{}, a.cfg.Models...)
+	changed := false
+	for i, m := range next.Models {
+		if m.Provider != provider {
+			continue
+		}
+		name := ollamaName(m.Upstream)
+		row := &next.Models[i]
+		if !listedNames[name] {
+			if !row.Retired {
+				row.Retired, changed = true, true
+			}
+			continue
+		}
+		if row.Retired {
+			row.Retired, changed = false, true
+		}
+		info, ok := shown[name]
+		if !ok {
+			continue
+		}
+		if row.MaxInputTokens == 0 && info.ContextLength > 0 {
+			row.MaxInputTokens, changed = info.ContextLength, true
+		}
+		if strings.Join(row.Capabilities, ",") != strings.Join(info.Capabilities, ",") {
+			row.Capabilities, changed = append([]string(nil), info.Capabilities...), true
+		}
+		if strings.Join(row.ThinkingLevels, ",") != strings.Join(info.ThinkingLevels, ",") || row.ThinkingDefault != info.ThinkingDefault {
+			row.ThinkingLevels, row.ThinkingDefault, changed = append([]string(nil), info.ThinkingLevels...), info.ThinkingDefault, true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	if err := config.Save(a.configPath, next); err != nil {
+		return err
+	}
+	a.cfg = next
+	return nil
 }
 
 // SetKey stores a provider API key in the keychain.
@@ -375,6 +561,12 @@ type ModelInput struct {
 	APIBase  string `json:"apiBase"`
 	KeyEnv   string `json:"keyEnv"`
 	Region   string `json:"region"`
+	// Optional discovery metadata (zero/empty = unknown).
+	MaxInputTokens  int      `json:"maxInputTokens"`
+	MaxOutputTokens int      `json:"maxOutputTokens"`
+	Capabilities    []string `json:"capabilities"`
+	ThinkingLevels  []string `json:"thinkingLevels"`
+	ThinkingDefault string   `json:"thinkingDefault"`
 }
 
 // ModelDetail is a full catalog row for the admin panel.
@@ -397,6 +589,9 @@ type ModelDetail struct {
 	AutoContinue      bool `json:"autoContinue"`
 	AutoContinueSet   bool `json:"autoContinueSet"`
 	AutoContinueReady bool `json:"autoContinueReady"`
+	// Retired: Ollama didn't list the model at the last complete Discover.
+	Retired      bool     `json:"retired"`
+	Capabilities []string `json:"capabilities"`
 }
 
 // Models returns the full catalog for the admin panel.
@@ -410,6 +605,7 @@ func (a *App) Models() []ModelDetail {
 			Upstream: m.Upstream, APIBase: m.APIBase, KeyEnv: m.KeyEnv, Region: m.Region,
 			ContextWindow: m.ContextWindow(), MaxOutputTokens: m.MaxOutputTokens,
 			AutoContinue: m.AutoContinueOn(), AutoContinueSet: m.AutoContinue != nil, AutoContinueReady: a.hookHTTP.Load(),
+			Retired: m.Retired, Capabilities: m.Capabilities,
 		})
 	}
 	return out
@@ -600,8 +796,10 @@ func (a *App) AddModel(in ModelInput) error {
 	next.Models = append(append([]config.Model{}, a.cfg.Models...), config.Model{
 		ID: in.ID, Label: in.Label, Provider: in.Provider,
 		Upstream: in.Upstream, APIBase: in.APIBase, KeyEnv: in.KeyEnv, Region: in.Region,
-		// Limits are left unset: a hand-added routed model has none to report,
-		// and ContextWindow() supplies the conservative fallback.
+		// Limits and capabilities come from discovery when it has them; a
+		// hand-added model has none, and ContextWindow() supplies the fallback.
+		MaxInputTokens: in.MaxInputTokens, MaxOutputTokens: in.MaxOutputTokens,
+		Capabilities: in.Capabilities, ThinkingLevels: in.ThinkingLevels, ThinkingDefault: in.ThinkingDefault,
 	})
 	if err := config.Save(a.configPath, next); err != nil {
 		return err

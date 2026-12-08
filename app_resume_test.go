@@ -59,7 +59,7 @@ func TestResumeSessionPassesResume(t *testing.T) {
 	a, ch := resumeApp(t)
 	cwd := t.TempDir()
 	writeTranscript(t, a, cwd, "sid-9", "{}\n")
-	if _, err := a.ResumeSession(cwd, "claude-sonnet-5", "sid-9", false, false); err != nil {
+	if _, err := a.ResumeSession(cwd, "claude-sonnet-5", "sid-9", false, "", false, false); err != nil {
 		t.Fatalf("ResumeSession: %v", err)
 	}
 	if len(ch.launched) != 1 {
@@ -76,7 +76,7 @@ func TestResumeSessionRejectsUnknownOrUnsafeIDs(t *testing.T) {
 	cwd := t.TempDir()
 	writeTranscript(t, a, cwd, "sid-9", "{}\n")
 	for _, id := range []string{"", "missing", "../sid-9", "sid-9/../sid-9", "-rf"} {
-		if _, err := a.ResumeSession(cwd, "claude-sonnet-5", id, false, false); err == nil {
+		if _, err := a.ResumeSession(cwd, "claude-sonnet-5", id, false, "", false, false); err == nil {
 			t.Errorf("id %q accepted", id)
 		}
 	}
@@ -105,7 +105,7 @@ func TestResumeRefusesAConversationThatIsStillRunning(t *testing.T) {
 	cwd := t.TempDir()
 	writeTranscript(t, a, cwd, "live", "{}\n")
 	a.sessions["@1"] = &sessionRec{Name: "p", Cwd: cwd, ClaudeSessionID: "live", Status: "active"}
-	if _, err := a.ResumeSession(cwd, "claude-sonnet-5", "live", false, false); err == nil {
+	if _, err := a.ResumeSession(cwd, "claude-sonnet-5", "live", false, "", false, false); err == nil {
 		t.Error("resumed a running conversation")
 	}
 	if len(ch.launched) != 0 {

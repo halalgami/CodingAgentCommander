@@ -1,6 +1,7 @@
 // Shared app state ($state proxies) + all Wails-calling actions. Components
 // never import wailsjs directly. Every action that can fail in a plain
 // browser (no Wails runtime) catches and no-ops, keeping the shell mountable.
+import { retiredLaunchWarning } from "./ollama-discover.js";
 import {
   Config, LaunchSession, ResumeSession, LastChat, ChatLog, ListSessions, SelectSession, PickFolder,
   KillSession, RenameSession, SessionStats, KeyStatus, SetKey, ClearKey,
@@ -13,6 +14,7 @@ import {
   GetBuildInfo, LitellmRuntimeStatus, InstallLitellmRuntime,
   DependencyStatus, InstallPwsh,
   LedgerStatus, SetLedgerConsent, SetLedgerExcluded, ForgetProject, DeleteLedger, DashSnapshot, SetLiveFocus,
+  ListProfiles, LaunchProfile, ProfileSummary, SaveProfile, DeleteProfile, SetDefaultProfile, HelperStatus,
 } from "../../wailsjs/go/main/App.js";
 import { BrowserOpenURL, EventsOn } from "../../wailsjs/runtime/runtime.js";
 import { migrateHistoryOnce } from "./history.js";
@@ -35,9 +37,15 @@ export const app = $state({
   sessions: [], stats: {}, finished: {},
   ledger: { status: null, projects: [] },
   sessionKey: "", view: "home", quotaPct: null, selectedModel: "", folder: "",
+  profiles: [],            // ProfileView[] from ListProfiles (Capabilities drawer, launch panel)
+  profileEdit: null,       // null | { profile, builtIn, folders } — drives the profile editor drawer
+  launching: null,         // null | { folder, resume } while a launch is in flight (pending card)
+  selectedProfile: "",     // capability profile for a routed launch ("" = the folder's)
+  rememberProfile: false,  // "Remember for this folder"
   drawer: null,            // null | "providers" | "models" | "settings" | "usage" | "history"
   settingsTab: "look",     // last Settings tab; kept until the app quits
   launchConfirm: null,     // null | { folder, modelID, missing, last } — drives LaunchConfirmModal
+  retiredWarn: null,       // null | { warning, modelID, resumeID } — drives RetiredWarnModal
   chatLog: null,           // null | { folder, info, modelID, msgs, error } — drives ChatLogView
   about: false,            // About modal open?
   paletteOpen: false,
@@ -319,27 +327,48 @@ export async function runPwshInstall() {
 }
 
 // resumeID, when set, continues that Claude Code conversation (claude --resume)
-// instead of starting a fresh one. skipCheck skips the routed-model pre-launch
-// check (PreflightModal's "Launch anyway").
-export async function launch(resumeID = "", skipCheck = false) {
+// instead of starting a fresh one.
+// profile/remember, when given, are this launch's choice (the confirm modal,
+// the chat log) and leave the launch panel's own row untouched. skipCheck
+// skips the routed-model pre-launch check (PreflightModal's "Launch anyway").
+export async function launch(resumeID = "", { force = false, profile, remember, skipCheck = false } = {}) {
   if (typeof resumeID !== "string") resumeID = ""; // tolerate use as an event handler
   app.launchError = "";
   if (!app.folder.trim()) { app.launchError = "Pick a project folder first."; return; }
+  // One launch at a time: a routed launch can wait seconds for the model proxy
+  // to start, and a second click used to start a duplicate session.
+  if (app.launching) { toast("Still starting " + baseName(app.launching.folder) + "…"); return; }
+  // Owner decision 2026-12-04: a model Ollama didn't list at the last complete
+  // Discover warns (Remove / Launch anyway / Cancel) instead of refusing. No
+  // network call here; RetiredWarnModal re-enters with force.
+  const detail = (app.catalog || []).find((x) => x.id === app.selectedModel);
+  const warning = force ? null : retiredLaunchWarning(detail);
+  if (warning) { app.retiredWarn = { warning, modelID: detail.id, resumeID, profile, remember }; return; }
+  app.launching = { folder: app.folder, resume: !!resumeID, routed: !!detail?.routed || !!app.models.find((x) => x.id === app.selectedModel)?.routed };
+  const pid = profile !== undefined ? profile : (app.selectedProfile || "");
+  const rem = remember !== undefined ? !!remember : !!app.rememberProfile;
   try {
     const m = app.models.find((x) => x.id === app.selectedModel);
     const rc = !!(prefs.rcAutoEnable && m && !m.routed);
     const s = resumeID
-      ? await ResumeSession(app.folder, app.selectedModel, resumeID, rc, skipCheck === true)
-      : await LaunchSession(app.folder, app.selectedModel, rc, skipCheck === true);
+      ? await ResumeSession(app.folder, app.selectedModel, resumeID, rc, pid, rem, skipCheck === true)
+      : await LaunchSession(app.folder, app.selectedModel, rc, pid, rem, skipCheck === true);
+    app.rememberProfile = false; // a per-launch choice: never carried to the next folder
     await refresh();
     app.sessionKey = s.windowID;
     if (s.warning) toast(s.warning, "warn");
   } catch (e) {
     const pf = parsePreflight(e);
-    if (pf) { app.preflight = { ...pf, action: "launch", folder: app.folder, resumeID }; return; }
+    if (pf) { app.preflight = { ...pf, action: "launch", folder: app.folder, resumeID, profile: pid, remember: rem }; return; }
     app.launchError = "" + e;
     maybeOfferLitellmInstall(e);
+  } finally {
+    app.launching = null;
   }
+}
+
+function baseName(p) {
+  return (p || "").split("/").filter(Boolean).pop() || p;
 }
 
 // The pre-launch check blocked a launch or swap (PreflightModal). "Anyway"
@@ -351,7 +380,7 @@ export async function preflightAnyway() {
   if (p.action === "swap") return swapSession(p.windowID, p.modelID, true);
   app.folder = p.folder;
   app.selectedModel = p.modelID;
-  return launch(p.resumeID || "", true);
+  return launch(p.resumeID || "", { force: true, profile: p.profile, remember: p.remember, skipCheck: true });
 }
 export function preflightOpenProviders() {
   app.preflight = null;
@@ -421,13 +450,17 @@ export function askLaunch(folder, modelID, missing = false) {
     .then((info) => info?.id ? info : null, () => null)
     .then((last) => { if (app.launchConfirm?.folder === folder) app.launchConfirm.last = last; });
 }
-export async function confirmLaunch(folder, modelID, resumeID = "") {
+export async function confirmLaunch(folder, modelID, resumeID = "", opts = {}) {
+  // Refuse before touching anything, so the dialog (and the user's choice)
+  // stays put while another launch is still starting.
+  if (app.launching) { toast("Still starting " + baseName(app.launching.folder) + "…"); return; }
   app.folder = folder;
   if (modelID) app.selectedModel = modelID;
+
   app.launchConfirm = null;
   app.chatLog = null;
   app.drawer = null;
-  await launch(resumeID);
+  await launch(resumeID, { profile: opts.profile, remember: opts.remember });
 }
 export function cancelLaunch() {
   app.launchConfirm = null;
@@ -547,7 +580,11 @@ export async function discoverZen() {
   return await DiscoverZenModels();
 }
 export async function discoverOllama() {
-  return await DiscoverOllamaModels();
+  const found = await DiscoverOllamaModels();
+  // Discover also merged limits, capabilities and retired flags into the
+  // catalog on the Go side; reload so the drawer and launch() see them.
+  await reloadModels();
+  return found;
 }
 export async function addModel(model) {
   await AddModel(model);
@@ -565,8 +602,9 @@ export async function setModelAutoContinue(id, on) {
   await SetModelAutoContinue(id, on);
   app.catalog = await Models();
 }
-export async function discoverBedrock(region) {
-  return await DiscoverBedrockModels(region);
+// scope: "geo" (default — US profiles for a us-* region) or "global".
+export async function discoverBedrock(region, scope = "geo") {
+  return await DiscoverBedrockModels(region, scope);
 }
 // refreshNativeModels re-checks Anthropic for models newer than this build.
 // Throws so the drawer can render the reason inline — a missing or expired
@@ -617,4 +655,62 @@ export const SETTINGS_TABS = ["look", "terminal", "sessions", "companion", "raid
 export function openSettings(tab) {
   if (SETTINGS_TABS.includes(tab)) app.settingsTab = tab;
   app.drawer = "settings";
+}
+
+// ---- Capability profiles (phase C) ----
+// Through a promise everywhere: a missing binding (plain browser) throws
+// synchronously.
+export async function loadProfiles() {
+  try {
+    const list = await Promise.resolve().then(() => ListProfiles());
+    if (Array.isArray(list)) app.profiles = list;
+  } catch { /* no binding (plain browser): keep what we have */ }
+  return app.profiles;
+}
+export async function launchProfileFor(folder, resume) {
+  try { return (await Promise.resolve().then(() => LaunchProfile(folder, resume))) || ""; } catch { return ""; }
+}
+export async function profileSummary(profileID, modelID) {
+  try { return (await Promise.resolve().then(() => ProfileSummary(profileID, modelID))) || { lines: [], mismatch: "", native: false }; }
+  catch { return { lines: [], mismatch: "", native: false }; }
+}
+export function profileName(id) {
+  return app.profiles.find((v) => v.profile.id === id)?.profile.name || id;
+}
+// A helper failing mid-session (spec §6.2 "never silent"): one toast per
+// session and message, even if the event arrives again.
+const noticesSeen = new Set();
+export function capabilityNotice(n) {
+  const key = (n?.tag || "") + "|" + (n?.message || "");
+  if (!n?.message || noticesSeen.has(key)) return;
+  noticesSeen.add(key);
+  toast(`${n.session || "A session"}: ${n.message}`, "info");
+}
+
+// Capabilities drawer actions. Each reloads the list; errors are thrown so the
+// editor can show them inline.
+export async function loadHelperStatus() {
+  try { return (await Promise.resolve().then(() => HelperStatus())) || []; } catch { return []; }
+}
+export function openProfileEditor(profile, { builtIn = false, folders = [] } = {}) {
+  app.profileEdit = { profile: JSON.parse(JSON.stringify(profile)), builtIn, folders };
+  app.drawer = "profile-editor";
+}
+export function closeProfileEditor() {
+  app.profileEdit = null;
+  app.drawer = "capabilities";
+}
+export async function saveProfileAction(p) {
+  await SaveProfile(p);
+  await loadProfiles();
+  closeProfileEditor();
+}
+export async function deleteProfileAction(id) {
+  await DeleteProfile(id);
+  await loadProfiles();
+  closeProfileEditor();
+}
+export async function setDefaultProfileAction(id) {
+  try { await SetDefaultProfile(id); } catch (e) { toast("" + e, "error"); return; }
+  await loadProfiles();
 }

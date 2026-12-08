@@ -2,11 +2,14 @@ package ollama
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 const tagsBody = `{"models":[
@@ -144,5 +147,144 @@ func TestVerifyKeyInconclusiveIsNotRejection(t *testing.T) {
 	srv.Close()
 	if err := VerifyKey(context.Background(), srv.URL, "good"); err != nil {
 		t.Errorf("transport failure must be inconclusive, got %v", err)
+	}
+}
+
+// showServer serves testdata fixtures: /api/tags from tags.json and /api/show
+// from show-<name>.json (404 if absent). fail names get a 500.
+func showServer(t *testing.T, fail map[string]bool, slow map[string]time.Duration) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("model info must be fetched anonymously")
+		}
+		switch r.URL.Path {
+		case "/api/tags":
+			b, _ := os.ReadFile("testdata/tags.json")
+			w.Write(b)
+		case "/api/show":
+			var req struct {
+				Model string `json:"model"`
+			}
+			json.NewDecoder(r.Body).Decode(&req)
+			if d, ok := slow[req.Model]; ok {
+				time.Sleep(d)
+			}
+			if fail[req.Model] {
+				http.Error(w, "boom", http.StatusInternalServerError)
+				return
+			}
+			b, err := os.ReadFile("testdata/show-" + req.Model + ".json")
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			w.Write(b)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+}
+
+func TestListModelsCapabilities(t *testing.T) {
+	srv := showServer(t, nil, nil)
+	defer srv.Close()
+	ms, err := ListModels(context.Background(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, m := range ms {
+		got[m.ID] = strings.Join(m.Capabilities, ",")
+	}
+	if got["clef:27b"] != "decision,vision" || got["kimi-k3"] != "vision,thinking,completion,tools" {
+		t.Errorf("capabilities = %v", got)
+	}
+}
+
+func TestShowParsesContextAndThinking(t *testing.T) {
+	srv := showServer(t, nil, nil)
+	defer srv.Close()
+	glm, err := Show(context.Background(), srv.URL, "glm-5.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if glm.ContextLength != 1048576 || strings.Join(glm.ThinkingLevels, ",") != "low,high,max" || glm.ThinkingDefault != "max" {
+		t.Errorf("glm-5.3 = %+v", glm)
+	}
+	if strings.Join(glm.Capabilities, ",") != "completion,thinking,tools" {
+		t.Errorf("glm-5.3 capabilities = %v", glm.Capabilities)
+	}
+	kimi, _ := Show(context.Background(), srv.URL, "kimi-k3")
+	if strings.Join(kimi.ThinkingLevels, ",") != "off,low,high,max" {
+		t.Errorf("kimi-k3 levels = %v, want false normalised to off", kimi.ThinkingLevels)
+	}
+	mis, _ := Show(context.Background(), srv.URL, "mistral-large-4")
+	if mis.ThinkingLevels != nil || mis.ThinkingDefault != "" || mis.ContextLength != 1048576 {
+		t.Errorf("mistral-large-4 = %+v, want no levels", mis)
+	}
+}
+
+func TestShowAllOmitsFailures(t *testing.T) {
+	srv := showServer(t, map[string]bool{"kimi-k3": true}, nil)
+	defer srv.Close()
+	got := ShowAll(context.Background(), srv.URL, []string{"glm-5.3", "kimi-k3", "mistral-large-4"})
+	if _, ok := got["kimi-k3"]; ok {
+		t.Error("a failed show must be omitted")
+	}
+	if got["glm-5.3"].ContextLength != 1048576 || len(got) != 2 {
+		t.Errorf("ShowAll = %+v", got)
+	}
+}
+
+func TestShowAllDeadline(t *testing.T) {
+	old := showAllDeadline
+	showAllDeadline = 300 * time.Millisecond
+	defer func() { showAllDeadline = old }()
+	srv := showServer(t, nil, map[string]time.Duration{"kimi-k3": 2 * time.Second})
+	defer srv.Close()
+	start := time.Now()
+	got := ShowAll(context.Background(), srv.URL, []string{"glm-5.3", "kimi-k3"})
+	if time.Since(start) > 1500*time.Millisecond {
+		t.Errorf("ShowAll took %v, deadline not applied", time.Since(start))
+	}
+	if _, ok := got["kimi-k3"]; ok {
+		t.Error("a call cut off by the deadline must be omitted")
+	}
+	if _, ok := got["glm-5.3"]; !ok {
+		t.Error("results within the deadline must be kept")
+	}
+}
+
+func TestShowLargeModelInfo(t *testing.T) {
+	big := make([]string, 0, 500000)
+	for i := 0; i < 500000; i++ {
+		big = append(big, "tok"+strings.Repeat("x", 6))
+	}
+	tokens, _ := json.Marshal(big)
+	body := `{"capabilities":["completion","tools"],"model_info":{"llama.context_length":32768,"tokenizer.ggml.tokens":` + string(tokens) + `},"thinking":null}`
+	if len(body) < 5<<20 {
+		t.Fatalf("fixture only %d bytes, want > 5 MiB", len(body))
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(body)) }))
+	defer srv.Close()
+	info, err := Show(context.Background(), srv.URL, "local-model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.ContextLength != 32768 {
+		t.Errorf("context = %d, want 32768", info.ContextLength)
+	}
+}
+
+func TestShowBodyCapped(t *testing.T) {
+	old := maxShowBody
+	maxShowBody = 1 << 10
+	defer func() { maxShowBody = old }()
+	body := `{"model_info":{"x.context_length":8192,"pad":"` + strings.Repeat("a", 4<<10) + `"}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(body)) }))
+	defer srv.Close()
+	if _, err := Show(context.Background(), srv.URL, "m"); err == nil {
+		t.Error("a body over the cap must be an error, not a partial parse")
 	}
 }

@@ -43,11 +43,14 @@ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
 // The timeout matters: this sits on both the startup and shutdown paths, and a
 // wedged WMI service would otherwise hang the app rather than merely fail to
 // tidy up.
-func reapStale(configPath string) {
+func reapStale(configPath string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := proc.Hide(exec.CommandContext(ctx, "powershell",
 		"-NoProfile", "-NonInteractive", "-Command", reapScript))
 	cmd.Env = append(os.Environ(), reapConfigEnv+"="+configPath)
 	_ = cmd.Run()
+	// Windows reports no match count here: say "nothing reaped", so a busy
+	// port is never waited for (the safe side).
+	return false
 }

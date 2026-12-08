@@ -10,6 +10,8 @@ import (
 	"github.com/halalgami/CodingAgentCommander/internal/config"
 	"github.com/halalgami/CodingAgentCommander/internal/hookmgr"
 	"github.com/halalgami/CodingAgentCommander/internal/launch"
+	"github.com/halalgami/CodingAgentCommander/internal/ledger/live"
+	"github.com/halalgami/CodingAgentCommander/internal/pricing"
 	"github.com/halalgami/CodingAgentCommander/internal/sidebar"
 	"github.com/halalgami/CodingAgentCommander/internal/tmux"
 	"github.com/halalgami/CodingAgentCommander/internal/transcripts"
@@ -24,6 +26,8 @@ type SessionInfo struct {
 	// Warning is set when a routed model's pre-launch check could not confirm
 	// the model works but did not find it broken (see preflight).
 	Warning string `json:"warning,omitempty"`
+	// Profile is the capability profile of a routed session ("" for native).
+	Profile string `json:"profile"`
 }
 
 // statEntry is a cached transcript parse. mod is the file's mtime when the
@@ -73,6 +77,8 @@ type sessionRec struct {
 	// refused while it is set: pasted text could land in the prompt's answer
 	// UI. A relaunch or kill replaces/deletes the record, which clears it.
 	AwaitingSession string
+	// Profile is the capability profile a routed session runs with.
+	Profile string
 	// Tag is the random COMMANDER_TAG set in this window's environment at
 	// launch; the http Stop hook echoes it so /stop can tell exactly which
 	// window stopped. Empty for windows launched before this build.
@@ -123,7 +129,7 @@ func (a *App) reconcileWindows() []tmux.WindowState {
 // startSession creates a session window for model m in folder, running claude
 // with extraArgs (nil = fresh; []string{"--resume", id} = resume), records it in
 // the registry, and sets a.current. Native vs routed env handled here.
-func (a *App) startSession(folder string, m config.Model, extraArgs []string) (SessionInfo, error) {
+func (a *App) startSession(folder string, m config.Model, extraArgs []string, profileID string) (SessionInfo, error) {
 	var env map[string]string
 	var err error
 	if m.IsRouted() {
@@ -151,6 +157,14 @@ func (a *App) startSession(folder string, m config.Model, extraArgs []string) (S
 	}
 	tag := randomHex(8)
 	env[hookmgr.TagEnv] = tag
+	if m.IsRouted() {
+		if profileID == "" {
+			profileID = a.LaunchProfile(folder, false)
+		}
+		env[launch.EnvCustomHeaders] = hookmgr.TagHeader + ": " + tag
+	} else {
+		profileID = ""
+	}
 	// Options first; anything after "--" (a first prompt) stays last.
 	opts, rest := extraArgs, []string(nil)
 	for i, x := range extraArgs {
@@ -187,30 +201,36 @@ func (a *App) startSession(folder string, m config.Model, extraArgs []string) (S
 	}
 	// A launch is authoritative for this window id, overwriting whatever an
 	// earlier window with the same id left behind.
-	if serr := a.windows.Set(w.ID, winstate.Record{Model: m.ID, SessionID: sid, Tag: tag}); serr != nil {
+	if serr := a.windows.Set(w.ID, winstate.Record{Model: m.ID, SessionID: sid, Tag: tag, Profile: profileID, Provider: m.Provider}); serr != nil {
 		a.reportError(fmt.Sprintf("could not record the model for %s: %v", name, serr))
 	}
 	a.mu.Lock()
 	a.sessions[w.ID] = &sessionRec{
 		Name: name, Cwd: folder, Model: m.ID, Provider: m.Provider, LaunchedAt: a.now(), Status: "active",
-		StatusSinceMs: a.now().UnixMilli(), ClaudeSessionID: sid, Tag: tag,
+		StatusSinceMs: a.now().UnixMilli(), ClaudeSessionID: sid, Tag: tag, Profile: profileID,
 	}
 	a.current = w.ID
 	a.mu.Unlock()
+	if profileID != "" {
+		a.registerCapSession(tag, profileID, m.ID)
+		_ = a.upsertProject(folder, func(e *ProjectEntry) { e.LastProfile = profileID })
+	}
 	a.ledger.watch(folder, sid)
-	return SessionInfo{WindowID: w.ID, Name: w.Name, Model: m.ID}, nil
+	return SessionInfo{WindowID: w.ID, Name: w.Name, Model: m.ID, Profile: profileID}, nil
 }
 
 // LaunchSession launches a session; remoteControl additionally enables Remote
-// Control at claude startup (native Anthropic sessions only). A routed model is
-// probed first (preflight) unless skipCheck — the frontend's "Launch anyway".
-func (a *App) LaunchSession(folder, modelID string, remoteControl, skipCheck bool) (SessionInfo, error) {
-	return a.launchWith(folder, modelID, remoteControl, skipCheck, nil)
+// Control at claude startup (native Anthropic sessions only). profileID is
+// the capability profile for a routed model ("" = the folder's, else the
+// default); remember binds it to the folder. A routed model is probed first
+// (preflight) unless skipCheck — the frontend's "Launch anyway".
+func (a *App) LaunchSession(folder, modelID string, remoteControl bool, profileID string, remember, skipCheck bool) (SessionInfo, error) {
+	return a.launchWith(folder, modelID, remoteControl, skipCheck, nil, profileID, remember)
 }
 
 // launchWith is LaunchSession with extra claude arguments in front (resume
 // passes --resume <id>).
-func (a *App) launchWith(folder, modelID string, remoteControl, skipCheck bool, extra []string) (SessionInfo, error) {
+func (a *App) launchWith(folder, modelID string, remoteControl, skipCheck bool, extra []string, profileID string, remember bool) (SessionInfo, error) {
 	m, ok := a.modelByID(modelID)
 	if !ok {
 		err := fmt.Errorf("unknown model %q", modelID)
@@ -233,12 +253,17 @@ func (a *App) launchWith(folder, modelID string, remoteControl, skipCheck bool, 
 	if err != nil {
 		return SessionInfo{}, err
 	}
-	s, err := a.startSession(folder, m, extra)
+	s, err := a.startSession(folder, m, extra, profileID)
 	if err != nil {
 		a.reportError(fmt.Sprintf("could not launch %s: %v", filepath.Base(folder), err))
 		return s, err
 	}
 	s.Warning = warning
+	if remember && s.Profile != "" {
+		if err := a.setFolderProfile(folder, s.Profile); err != nil {
+			a.reportError("Couldn't remember the profile for this folder: " + err.Error())
+		}
+	}
 	if remoteControl {
 		a.mu.Lock()
 		if rec := a.sessions[s.WindowID]; rec != nil {
@@ -292,9 +317,15 @@ func (a *App) ListSessions() []SessionInfo {
 	}
 	a.reconcile(ws)
 	var out []SessionInfo
+	a.mu.Lock()
 	for _, w := range ws {
-		out = append(out, SessionInfo{WindowID: w.ID, Name: w.Name})
+		si := SessionInfo{WindowID: w.ID, Name: w.Name}
+		if r := a.sessions[w.ID]; r != nil {
+			si.Model, si.Profile = r.Model, r.Profile
+		}
+		out = append(out, si)
 	}
+	a.mu.Unlock()
 	return out
 }
 
@@ -344,6 +375,7 @@ func (a *App) reconcile(ws []tmux.WindowState) {
 		rec.RemoteControl = known.RemoteControl
 		rec.ClaudeSessionID = known.SessionID
 		rec.Tag = known.Tag
+		rec.Profile = known.Profile
 		a.sessions[w.ID] = rec
 		if known.SessionID != "" {
 			a.ledger.watch(w.Cwd, known.SessionID)
@@ -380,9 +412,9 @@ func (a *App) KillSession(windowID string) error {
 		return err
 	}
 	a.mu.Lock()
-	var cwd, sid string
+	var cwd, sid, tag string
 	if r := a.sessions[windowID]; r != nil {
-		cwd, sid = r.Cwd, r.ClaudeSessionID
+		cwd, sid, tag = r.Cwd, r.ClaudeSessionID, r.Tag
 	}
 	a.dropAutoCont(windowID)
 	delete(a.sessions, windowID)
@@ -395,6 +427,9 @@ func (a *App) KillSession(windowID string) error {
 		a.ledger.tracker.Forget(sid) // gone now, not when it would have timed out
 	}
 	_ = a.windows.Delete(windowID)
+	if tag != "" {
+		a.unregisterCapSession(tag)
+	}
 	a.pushCompanion()
 	return nil
 }
@@ -410,6 +445,65 @@ func (a *App) RenameSession(windowID, name string) error {
 	}
 	a.mu.Unlock()
 	return nil
+}
+
+// SessionStats returns the card data for a session.
+func (a *App) SessionStats(windowID string) SessionStats {
+	a.mu.Lock()
+	r := a.sessions[windowID]
+	if r == nil {
+		a.mu.Unlock()
+		return SessionStats{}
+	}
+	model, provider, status := r.Model, r.Provider, r.Status
+	cwd, tpath, launched := r.Cwd, r.TranscriptPath, r.LaunchedAt
+	sid := r.ClaudeSessionID
+	remoteControl := r.RemoteControl
+	a.mu.Unlock()
+
+	st := SessionStats{
+		Model: model, Provider: provider, Status: status,
+		UptimeSeconds: int(a.now().Sub(launched).Seconds()),
+		RemoteControl: remoteControl,
+		Cwd:           cwd,
+	}
+	st.SessionID = sid
+	if sid != "" {
+		st.AutoContinues = a.autocont.Count(sid)
+	}
+	if g := a.ra(); g != nil {
+		st.Listening = g.listening(windowID)
+	}
+	var ls live.Session
+	ok := false
+	if sid != "" {
+		ls, ok = a.ledger.tracker.Get(sid)
+	}
+	if ok {
+		st.Title, st.Activity, st.Tool, st.Target = ls.Title, string(ls.State), ls.Tool, ls.Target
+		st.Summary, st.ActivitySince, st.Unread = ls.Summary, ls.SinceMs, ls.Unread
+		st.ContextTokens, st.Turns = int(ls.ContextTokens), int(ls.Messages)
+		st.Hotspot = ls.State == live.Tool && a.ledger.isHotspot(cwd, ls.TargetPath)
+	} else {
+		if tpath == "" {
+			if p, err := transcripts.NewestTranscript(a.projectsRoot(), cwd); err == nil {
+				tpath = p
+			}
+		}
+		if tpath != "" {
+			st.ContextTokens, st.Turns = a.transcriptStats(tpath)
+		}
+	}
+	if m, ok := a.modelByID(model); ok {
+		// Every session bands by context fullness now. The dollar band it
+		// replaced only ever applied to models carrying a rate, which in
+		// practice meant the hand-written native Anthropic table — sessions
+		// billed by subscription, where a per-turn figure was invented and
+		// cost-red was noise.
+		st.ContextWindow = m.ContextWindow()
+		st.Band = pricing.ContextBand(st.ContextTokens, st.ContextWindow)
+	}
+	return st
 }
 
 // transcriptStats returns a transcript's context tokens and turn count.
@@ -475,7 +569,7 @@ func (a *App) SwapModel(windowID, newModelID string, skipCheck bool) (SessionInf
 	// Capture the fields while holding the lock; handleNotify writes this same
 	// *sessionRec under a.mu, so reading them unlocked would be a data race.
 	cwd, oldName, oldSID := old.Cwd, old.Name, old.ClaudeSessionID
-	oldRC := old.RemoteControl
+	oldRC, oldTag, oldProfile := old.RemoteControl, old.Tag, old.Profile
 	a.mu.Unlock()
 
 	// Pre-flight (before killing): routed models need a key + a healthy router.
@@ -536,7 +630,8 @@ func (a *App) SwapModel(windowID, newModelID string, skipCheck bool) (SessionInf
 		}
 		extra = append(extra, "--remote-control", name)
 	}
-	info, err := a.startSession(cwd, m, extra)
+	a.unregisterCapSession(oldTag)
+	info, err := a.startSession(cwd, m, extra, oldProfile)
 	if err != nil {
 		// The old window is already gone, but the conversation is safe on disk.
 		werr := fmt.Errorf("swap relaunch failed (conversation preserved — relaunch %q to resume): %w", cwd, err)

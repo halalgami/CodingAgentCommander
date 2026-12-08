@@ -62,7 +62,7 @@ func asPreflight(t *testing.T, err error) PreflightError {
 
 func TestLaunchBlocksOnFailedProbe(t *testing.T) {
 	a, ch, _ := preflightApp(t, router.ProbeResult{Kind: router.ProbeBilling, Status: 402, Detail: "Payment required"})
-	_, err := a.LaunchSession("/tmp/proj", "ollama-glm-5.3", false, false)
+	_, err := a.LaunchSession("/tmp/proj", "ollama-glm-5.3", false, "", false, false)
 	pe := asPreflight(t, err)
 	if pe.Kind != "billing" || pe.ModelID != "ollama-glm-5.3" || pe.Detail != "Payment required" {
 		t.Errorf("preflight = %+v", pe)
@@ -77,7 +77,7 @@ func TestLaunchBlocksOnFailedProbe(t *testing.T) {
 
 func TestLaunchAnywaySkipsTheProbe(t *testing.T) {
 	a, ch, calls := preflightApp(t, router.ProbeResult{Kind: router.ProbeAuth, Status: 401})
-	if _, err := a.LaunchSession("/tmp/proj", "ollama-glm-5.3", false, true); err != nil {
+	if _, err := a.LaunchSession("/tmp/proj", "ollama-glm-5.3", false, "", false, true); err != nil {
 		t.Fatalf("LaunchSession(skipCheck): %v", err)
 	}
 	if *calls != 0 {
@@ -90,7 +90,7 @@ func TestLaunchAnywaySkipsTheProbe(t *testing.T) {
 
 func TestLaunchWarnsButProceedsWhenUnsure(t *testing.T) {
 	a, ch, _ := preflightApp(t, router.ProbeResult{Kind: router.ProbeUnsure, Status: 429, Detail: "slow down"})
-	info, err := a.LaunchSession("/tmp/proj", "ollama-glm-5.3", false, false)
+	info, err := a.LaunchSession("/tmp/proj", "ollama-glm-5.3", false, "", false, false)
 	if err != nil {
 		t.Fatalf("LaunchSession: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestLaunchWarnsButProceedsWhenUnsure(t *testing.T) {
 
 func TestNativeLaunchIsNotProbed(t *testing.T) {
 	a, _, calls := preflightApp(t, router.ProbeResult{Kind: router.ProbeAuth})
-	if _, err := a.LaunchSession("/tmp/proj", "claude-opus-5-5", false, false); err != nil {
+	if _, err := a.LaunchSession("/tmp/proj", "claude-opus-5-5", false, "", false, false); err != nil {
 		t.Fatalf("LaunchSession: %v", err)
 	}
 	if *calls != 0 {
@@ -115,7 +115,7 @@ func TestNativeLaunchIsNotProbed(t *testing.T) {
 func TestSuccessfulProbeIsCachedThenExpires(t *testing.T) {
 	a, _, calls := preflightApp(t, router.ProbeResult{Kind: router.ProbeOK, Status: 200})
 	for i := 0; i < 2; i++ {
-		if _, err := a.LaunchSession("/tmp/proj", "ollama-glm-5.3", false, false); err != nil {
+		if _, err := a.LaunchSession("/tmp/proj", "ollama-glm-5.3", false, "", false, false); err != nil {
 			t.Fatalf("launch %d: %v", i, err)
 		}
 	}
@@ -125,7 +125,7 @@ func TestSuccessfulProbeIsCachedThenExpires(t *testing.T) {
 	a.mu.Lock()
 	a.preflightOK["ollama-glm-5.3"] = time.Now().Add(-preflightTTL - time.Second)
 	a.mu.Unlock()
-	if _, err := a.LaunchSession("/tmp/proj", "ollama-glm-5.3", false, false); err != nil {
+	if _, err := a.LaunchSession("/tmp/proj", "ollama-glm-5.3", false, "", false, false); err != nil {
 		t.Fatal(err)
 	}
 	if *calls != 2 {
@@ -135,8 +135,8 @@ func TestSuccessfulProbeIsCachedThenExpires(t *testing.T) {
 
 func TestFailedProbeIsNotCached(t *testing.T) {
 	a, _, calls := preflightApp(t, router.ProbeResult{Kind: router.ProbeAuth, Status: 401})
-	_, _ = a.LaunchSession("/tmp/proj", "ollama-glm-5.3", false, false)
-	_, _ = a.LaunchSession("/tmp/proj", "ollama-glm-5.3", false, false)
+	_, _ = a.LaunchSession("/tmp/proj", "ollama-glm-5.3", false, "", false, false)
+	_, _ = a.LaunchSession("/tmp/proj", "ollama-glm-5.3", false, "", false, false)
 	if *calls != 2 {
 		t.Errorf("probe ran %d times, want 2 (failures must re-check)", *calls)
 	}

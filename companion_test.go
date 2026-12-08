@@ -455,7 +455,7 @@ func TestLaunchAndSwapFailuresReportError(t *testing.T) {
 			t.Fatal(err)
 		}
 		a.host = &captureHost{}
-		if _, err := a.LaunchSession("/tmp/p", "no-such-model", false, false); err == nil {
+		if _, err := a.LaunchSession("/tmp/p", "no-such-model", false, "", false, false); err == nil {
 			t.Fatal("expected an error for an unknown model")
 		}
 		if countErrors(fe) != 1 {
@@ -493,7 +493,7 @@ func TestLaunchAndSwapFailuresReportError(t *testing.T) {
 			t.Fatal(err)
 		}
 		a.host = &captureHost{launchErr: fmt.Errorf("tmux is unavailable")}
-		if _, err := a.LaunchSession("/tmp/p", "claude-opus-4-8", false, false); err == nil {
+		if _, err := a.LaunchSession("/tmp/p", "claude-opus-4-8", false, "", false, false); err == nil {
 			t.Fatal("expected startSession's Launch failure to propagate out of LaunchSession")
 		}
 		if countErrors(fe) != 1 {

@@ -169,7 +169,7 @@ func TestSessionIDSurvivesRestartViaWinstate(t *testing.T) {
 	}
 	a.host = &captureHost{}
 	m, _ := a.cfg.Model("claude-opus-4-8")
-	info, err := a.startSession("/tmp/p", m, nil)
+	info, err := a.startSession("/tmp/p", m, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

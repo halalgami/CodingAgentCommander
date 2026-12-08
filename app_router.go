@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -63,6 +65,32 @@ func (a *App) routerConfigAndEnv() ([]byte, []string, []string, error) {
 	env = append(env, router.ModelInfoEnv(ready)...)
 	if skip := router.ThinkingSkipIDs(ready); len(skip) > 0 {
 		env = append(env, router.SkipThinkingEnv+"="+strings.Join(skip, ","))
+	}
+	if tools := router.ToolModelIDs(ready); len(tools) > 0 {
+		env = append(env, router.ToolModelsEnv+"="+strings.Join(tools, ","))
+	}
+	if em := router.EffortMap(ready); len(em) > 0 {
+		b, err := json.Marshal(em)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("encode effort map: %w", err)
+		}
+		env = append(env, router.EffortMapEnv+"="+string(b))
+	}
+	a.caps.mu.Lock()
+	capToken := a.caps.token
+	a.caps.mu.Unlock()
+	if a.wsPort != 0 && capToken != "" {
+		opts.CapabilityURL = "http://127.0.0.1:" + strconv.Itoa(a.wsPort)
+		opts.CapabilityToken = capToken
+		media, err := json.Marshal(router.NativeMedia(ready))
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("encode native media: %w", err)
+		}
+		env = append(env,
+			router.CapabilityURLEnv+"="+opts.CapabilityURL,
+			router.CapabilityTokenEnv+"="+capToken,
+			router.SessionsFileEnv+"="+a.capSessionsPath(),
+			router.NativeMediaEnv+"="+string(media))
 	}
 	yaml, err := router.GenerateConfig(ready, a.masterKey, opts)
 	if err != nil {
@@ -222,6 +250,7 @@ func (a *App) ensureRouter() error {
 	// can be read after the fact; the GUI has no stderr of its own to show.
 	a.router.LogPath = filepath.Join(filepath.Dir(p), "litellm.log")
 	if err := a.router.Start(); err != nil {
+		a.dropReusedIdentity(true) // litellm never launched: no bind happened
 		return err
 	}
 	// 60s wall-clock, matching delegate.StartProxy. A healthy start measures
@@ -233,9 +262,11 @@ func (a *App) ensureRouter() error {
 	if err := a.router.WaitHealthy(ctx, 60*time.Second); err != nil {
 		_ = a.router.Stop() // reset so a later launch can retry
 		a.routerHash = ""
+		a.dropReusedIdentity(false)
 		return fmt.Errorf("LiteLLM did not become healthy: %w", err)
 	}
 	a.routerHash = h
+	a.saveProxyPort(a.router.Port)
 	return nil
 }
 

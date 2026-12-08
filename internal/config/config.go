@@ -31,29 +31,102 @@ type Model struct {
 	// Zero means unknown, which falls back to DefaultContextWindow.
 	MaxInputTokens int `toml:"max_input_tokens,omitempty"`
 	// MaxOutputTokens is the per-response ceiling. Informational.
-	MaxOutputTokens int    `toml:"max_output_tokens,omitempty"`
-	KeyEnv          string `toml:"key_env,omitempty"`  // env var LiteLLM reads: api_key: os.environ/<KeyEnv>
-	Upstream        string `toml:"upstream,omitempty"` // LiteLLM model string, e.g. "openai/gpt-5.5" or "bedrock/us.anthropic.claude-..."
-	APIBase         string `toml:"api_base,omitempty"` // upstream base URL for routed models
-	Region          string `toml:"region,omitempty"`   // AWS region for bedrock models (not a secret)
+	MaxOutputTokens int `toml:"max_output_tokens,omitempty"`
+	// Capabilities the upstream reports for the model ("tools", "vision",
+	// "thinking"). Empty means unknown: nothing is assumed missing.
+	Capabilities []string `toml:"capabilities,omitempty"`
+	// ThinkingLevels the model publishes, normalised ("off", "on", "low",
+	// "high", ...), and its default; empty when none is published (Ollama).
+	ThinkingLevels  []string `toml:"thinking_levels,omitempty"`
+	ThinkingDefault string   `toml:"thinking_default,omitempty"`
+	// Retired: the provider didn't list the model at the last complete
+	// Discover. Launch warns; Discover clears it if the model returns.
+	Retired  bool   `toml:"retired,omitempty"`
+	KeyEnv   string `toml:"key_env,omitempty"`  // env var LiteLLM reads: api_key: os.environ/<KeyEnv>
+	Upstream string `toml:"upstream,omitempty"` // LiteLLM model string, e.g. "openai/gpt-5.5" or "bedrock/us.anthropic.claude-..."
+	APIBase  string `toml:"api_base,omitempty"` // upstream base URL for routed models
+	Region   string `toml:"region,omitempty"`   // AWS region for bedrock models (not a secret)
 	// AutoContinue: nudge the model when it ends a turn right after announcing
 	// a step. nil = default (on for routed models, off for native Anthropic).
 	AutoContinue *bool `toml:"auto_continue,omitempty"`
 }
 
-// DefaultContextWindow is the window assumed for a model that reports none —
-// routed models from providers whose listing says nothing about limits, and
-// entries a user typed by hand. 200k is the smallest window any current model
-// has, so the band it produces errs toward "fuller than it is" rather than
-// reassuring a user whose context is actually about to compact.
-const DefaultContextWindow = 200_000
+// DefaultContextWindow is the window assumed for a model whose limits are not
+// known — no stored limit, no table entry. 128k: an Ollama gpt-oss model has a
+// 131,072 window and Bedrock gpt-oss-120b 128K, so the earlier 200k was no
+// longer the smallest window in use. Erring low means the meter reads fuller
+// than it is and Claude Code compacts early, never that a session overflows.
+const DefaultContextWindow = 128_000
 
-// ContextWindow is the model's usable input window, falling back when unknown.
+// ContextWindow is the model's usable input window: the stored limit, else a
+// known Bedrock limit, else the fallback.
 func (m Model) ContextWindow() int {
 	if m.MaxInputTokens > 0 {
 		return m.MaxInputTokens
 	}
+	if m.Provider == ProviderBedrock {
+		if in, _, ok := KnownBedrockLimits(m.Upstream); ok {
+			return in
+		}
+	}
 	return DefaultContextWindow
+}
+
+// bedrockKnownLimits are Bedrock model limits from AWS model cards, keyed by
+// base model id: {context, max output}. Cards state most limits as "256K" or
+// "16K"; those are read conservatively as thousands (256K -> 256,000), so an
+// error can only make compaction earlier. Exact figures are used where the card
+// gives them. Never estimate: a model without a card figure stays out.
+var bedrockKnownLimits = map[string][2]int{
+	// docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html ("1M tokens", "128K tokens (131,072)"; 1,048,576 per AWS's tool configs)
+	"amazon.ergo-1.0": {1048576, 131072},
+	// .../model-card-mistral-ai-mistral-large-3.html: 256K / 32K
+	"mistral.mistral-large-3-675b-instruct": {256_000, 32_000},
+	// .../model-card-openai-gpt-oss-120b.html: 128K / 16K
+	"openai.gpt-oss-120b-1:0": {128_000, 16_000},
+	// .../model-card-qwen-qwen3-vl-235b-a22b.html: 256K / 8K
+	"qwen.qwen3-vl-235b-a22b": {256_000, 8_000},
+	// .../model-card-qwen-qwen3-coder-30b-a3b-instruct.html: 256K / 16K
+	"qwen.qwen3-coder-30b-a3b-v1:0": {256_000, 16_000},
+}
+
+// bedrockGeos are cross-region inference-profile prefixes.
+var bedrockGeos = []string{"us-gov.", "us.", "eu.", "apac.", "global."}
+
+// BedrockBaseID reduces a Bedrock upstream ("bedrock/converse/us.amazon.ergo-1.0")
+// or profile id to its foundation-model id ("amazon.ergo-1.0").
+func BedrockBaseID(upstream string) string {
+	rest := strings.TrimPrefix(upstream, "bedrock/")
+	for _, r := range bedrockRoutes {
+		if after, ok := strings.CutPrefix(rest, r); ok {
+			rest = after
+			break
+		}
+	}
+	for _, g := range bedrockGeos {
+		if after, ok := strings.CutPrefix(rest, g); ok {
+			return after
+		}
+	}
+	return rest
+}
+
+// KnownBedrockLimits returns the context and max output for a Bedrock model:
+// from bedrockKnownLimits, or for Anthropic models from the native catalog
+// ("anthropic.claude-opus-5-5" -> "claude-opus-5-5").
+func KnownBedrockLimits(upstream string) (in, out int, ok bool) {
+	base := BedrockBaseID(upstream)
+	if l, found := bedrockKnownLimits[base]; found {
+		return l[0], l[1], true
+	}
+	if id, isClaude := strings.CutPrefix(base, "anthropic."); isClaude {
+		for _, m := range anthropic.Catalog() {
+			if m.ID == id && m.MaxInputTokens > 0 {
+				return m.MaxInputTokens, m.MaxOutputTokens, true
+			}
+		}
+	}
+	return 0, 0, false
 }
 
 // Provider names. "anthropic" is native (subscription OAuth, no proxy); every
@@ -212,6 +285,58 @@ func (m Model) PreservesThinking() bool {
 	return m.Provider == ProviderBedrock && strings.Contains(m.Upstream, "anthropic")
 }
 
+// EffortStyle says how a routed model takes Claude Code's effort level, which
+// Claude Code sends as output_config.effort on every request to a custom id.
+type EffortStyle string
+
+const (
+	// EffortNone: the hook drops effort and thinking (the default for routed models).
+	EffortNone EffortStyle = ""
+	// EffortReasoningObject: Bedrock Converse additionalModelRequestFields
+	// reasoning: {effort, summary}. Validated upstream: an unknown level is a 400.
+	EffortReasoningObject EffortStyle = "reasoning-object"
+	// EffortReasoningEffortField: Bedrock Converse additionalModelRequestFields
+	// reasoning_effort (LiteLLM forwards it for gpt-oss).
+	EffortReasoningEffortField EffortStyle = "reasoning-effort"
+	// EffortOllamaThink: Ollama's per-request `think` field.
+	EffortOllamaThink EffortStyle = "ollama-think"
+)
+
+// bedrockEffortStyles maps a Bedrock model-id fragment to its effort style.
+// An entry needs evidence that the model validates the field (a bogus value
+// is rejected), not just that it accepts it.
+var bedrockEffortStyles = map[string]EffortStyle{
+	"amazon.ergo": EffortReasoningObject, // reasoning.effort none/bogus -> 400, 2026-12-03
+	// gpt-oss: reasoning_effort honoured (3 runs, low 142-249 vs high 2510-4728
+	// output tokens, 2026-12-03). A bogus value is rejected by Bedrock's shared
+	// schema for every open-weight model, so rejection alone proved nothing;
+	// Qwen and Mistral showed no reasoning to control and have no entry.
+	"openai.gpt-oss": EffortReasoningEffortField,
+}
+
+// EffortStyle reports how this model takes Claude Code's effort level.
+func (m Model) EffortStyle() EffortStyle {
+	if !m.IsRouted() {
+		return EffortNone
+	}
+	if m.Provider == ProviderOllama {
+		// Known only after Discover recorded the model's published levels.
+		if len(m.ThinkingLevels) > 0 {
+			return EffortOllamaThink
+		}
+		return EffortNone
+	}
+	if m.Provider != ProviderBedrock {
+		return EffortNone
+	}
+	for frag, st := range bedrockEffortStyles {
+		if strings.Contains(m.Upstream, frag) {
+			return st
+		}
+	}
+	return EffortNone
+}
+
 // BandByContext and Unpriced are gone along with the price columns. Every
 // session now bands by context fullness, so there is no longer a choice to
 // make: the two helpers existed to pick between a dollar meter and a context
@@ -219,14 +344,29 @@ func (m Model) PreservesThinking() bool {
 // Anthropic and Ollama via BandByContext, Bedrock and Zen via Unpriced, since
 // neither ever set a rate. The dollar branch was unreachable in practice.
 
+// bedrockRoutes are LiteLLM's explicit Bedrock route prefixes ("bedrock/<route>/<id>").
+var bedrockRoutes = []string{"converse/", "invoke/", "converse_like/", "agent/", "agentcore/", "async_invoke/", "openai/"}
+
 // NormalizeBedrockUpstream prepends the "bedrock/" LiteLLM provider prefix if the
 // user omitted it, so "us.anthropic.claude-..." and "bedrock/us.anthropic..."
-// both work.
+// both work. A non-Anthropic id with no explicit route is pinned to
+// "bedrock/converse/": LiteLLM sends Bedrock models it doesn't recognise to
+// InvokeModel with a Hugging Face chat template, which crashes on Claude Code's
+// message format. Anthropic ids and any route the user typed are left alone.
 func NormalizeBedrockUpstream(upstream string) string {
-	if upstream != "" && !strings.HasPrefix(upstream, "bedrock/") {
-		return "bedrock/" + upstream
+	if upstream == "" {
+		return upstream
 	}
-	return upstream
+	rest := strings.TrimPrefix(upstream, "bedrock/")
+	for _, r := range bedrockRoutes {
+		if strings.HasPrefix(rest, r) {
+			return "bedrock/" + rest
+		}
+	}
+	if strings.Contains(rest, "anthropic.") {
+		return "bedrock/" + rest
+	}
+	return "bedrock/converse/" + rest
 }
 
 // NormalizeOllamaUpstream prepends the "ollama_chat/" LiteLLM provider prefix if
@@ -266,10 +406,41 @@ type Config struct {
 	// belongs to that table in TOML, not to the document. Emitted last, this
 	// would decode into a Model and be lost — leaving the revision at 0 so every
 	// launch re-merged and rewrote the file, resurrecting deleted models.
-	AnthropicCatalogRev int        `toml:"anthropic_catalog_rev,omitempty"`
-	Models              []Model    `toml:"models"`
-	Providers           []Provider `toml:"providers,omitempty"`
+	AnthropicCatalogRev int `toml:"anthropic_catalog_rev,omitempty"`
+	// DefaultProfile is the profile used for folders without one. A bare key,
+	// so it is declared before the arrays of tables (see above).
+	DefaultProfile string     `toml:"default_profile,omitempty"`
+	Models         []Model    `toml:"models"`
+	Providers      []Provider `toml:"providers,omitempty"`
+	// Profiles are the user's own capability profiles (built-ins are not stored).
+	Profiles []Profile `toml:"profiles,omitempty"`
 }
+
+// isBedrockClaude reports a Claude model served by Bedrock.
+func isBedrockClaude(m Model) bool {
+	return m.Provider == ProviderBedrock && strings.Contains(m.Upstream, "anthropic.claude")
+}
+
+// SupportsVision reports whether the model reads image blocks itself: Claude
+// on Bedrock, or any model that reports "vision" (Ollama's /api/show, or
+// Bedrock's inputModalities, refreshed on Discover). Unknown is false, so the
+// capability layer reads the image on this Mac instead: never guess.
+func SupportsVision(m Model) bool {
+	if isBedrockClaude(m) {
+		return true
+	}
+	for _, c := range m.Capabilities {
+		if c == "vision" {
+			return true
+		}
+	}
+	return false
+}
+
+// SupportsPDF reports whether the model reads document (PDF) blocks itself.
+// Only Claude does (baseline: Ergo and glm-5.3 saw nothing; Qwen3-VL invented
+// the content).
+func SupportsPDF(m Model) bool { return isBedrockClaude(m) }
 
 // IsRouted reports whether this model must go through the local LiteLLM proxy.
 func (m Model) IsRouted() bool { return m.Provider != ProviderAnthropic }

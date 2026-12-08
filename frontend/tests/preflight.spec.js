@@ -22,7 +22,7 @@ async function stub(page, { block = BLOCK, warning = "" } = {}) {
       ]),
       ListProviders: async () => [],
       KeyStatus: async () => ({}),
-      LaunchSession: async (folder, modelID, rc, skipCheck) => {
+      LaunchSession: async (folder, modelID, rc, profile, remember, skipCheck) => {
         window.__launches.push({ folder, modelID, skipCheck });
         if (block && !skipCheck) throw "preflight:" + JSON.stringify(block);
         return { windowID: "w1", name: "alpha", model: modelID, warning };

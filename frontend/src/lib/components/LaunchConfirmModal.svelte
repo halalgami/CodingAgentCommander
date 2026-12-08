@@ -2,6 +2,7 @@
   import { app, confirmLaunch, cancelLaunch, openChatLog } from "../stores.svelte.js";
   import { relDocTime } from "../docs.js";
   import Select from "./Select.svelte";
+  import ProfileRow from "./ProfileRow.svelte";
   import { pickerGroups, toggleProviderGroup } from "../modelGroupState.svelte.js";
 
   const lc = $derived(app.launchConfirm);
@@ -9,6 +10,8 @@
   let model = $state("");
   let mode = $state("new"); // "new" | "resume"
   let launchBtn = $state(null);
+  let profile = $state("");
+  let remember = $state(false);
 
   // undefined while LastChat is looked up, null when the folder has none.
   const last = $derived(lc?.last);
@@ -18,7 +21,7 @@
   const lastWhen = $derived(last?.updated ? relDocTime(Date.parse(last.updated) / 1000, Date.now() / 1000) : "");
 
   function go() {
-    if (!lc.missing && model) confirmLaunch(lc.folder, model, resumeID);
+    if (!lc.missing && model) confirmLaunch(lc.folder, model, resumeID, { profile, remember });
   }
 
   // When the modal opens, default the model to the entry's last-used one if it's
@@ -37,6 +40,7 @@
       const has = app.models.some((m) => m.id === lc.modelID);
       model = has ? lc.modelID : (app.selectedModel || app.models[0]?.id || "");
       mode = "new"; // today's behaviour stays the default
+      profile = ""; remember = false;
       queueMicrotask(() => launchBtn?.focus());
     }
   });
@@ -103,6 +107,8 @@
       <button class="link" data-testid="launch-view-log"
               onclick={() => openChatLog(lc.folder, last, model, lc.missing)}>View last chat…</button>
     {/if}
+    <ProfileRow folder={lc.folder} modelID={model} resume={!!resumeID} prefix="launch-confirm-"
+                bind:profile bind:remember />
     <div class="actions">
       <button class="ghost" data-testid="launch-confirm-cancel" onclick={cancelLaunch}>Cancel</button>
       <button class="go" data-testid="launch-confirm-go" bind:this={launchBtn}

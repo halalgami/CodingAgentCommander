@@ -73,7 +73,7 @@ func (a *App) ChatLog(folder, id string) ([]transcripts.ChatMsg, error) {
 // ResumeSession launches folder with claude --resume <id>, on any model (a
 // model swap does the same). A routed model is probed first unless skipCheck,
 // as LaunchSession does.
-func (a *App) ResumeSession(folder, modelID, id string, remoteControl, skipCheck bool) (SessionInfo, error) {
+func (a *App) ResumeSession(folder, modelID, id string, remoteControl bool, profileID string, remember, skipCheck bool) (SessionInfo, error) {
 	if _, err := a.chatPath(folder, id); err != nil {
 		a.reportError(err.Error())
 		return SessionInfo{}, err
@@ -83,5 +83,8 @@ func (a *App) ResumeSession(folder, modelID, id string, remoteControl, skipCheck
 		a.reportError(err.Error())
 		return SessionInfo{}, err
 	}
-	return a.launchWith(folder, modelID, remoteControl, skipCheck, []string{"--resume", id})
+	if profileID == "" {
+		profileID = a.LaunchProfile(folder, true)
+	}
+	return a.launchWith(folder, modelID, remoteControl, skipCheck, []string{"--resume", id}, profileID, remember)
 }

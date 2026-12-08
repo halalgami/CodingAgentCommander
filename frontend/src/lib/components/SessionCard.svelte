@@ -6,7 +6,7 @@
   import RoomGlyph from "../rooms/RoomGlyph.svelte";
   import { revealLabel } from "../rooms/rooms.js";
   import { RevealFolder } from "../../../wailsjs/go/main/App.js";
-  import { toast, app } from "../stores.svelte.js";
+  import { toast, app, profileName, profileSummary } from "../stores.svelte.js";
 
   let {
     session, stat, isActive = false, isFinished, isErrored = false,
@@ -67,6 +67,14 @@
   // Project folder, shown unless the window name already is the folder.
   const folder = $derived(stat?.cwd ? (stat.cwd.split("/").filter(Boolean).pop() ?? "") : "");
   const activity = $derived(activityText(stat));
+  // Capability profile chip (routed sessions): click shows what it does.
+  let profileOpen = $state(false);
+  let profileLines = $state([]);
+  async function toggleProfile(e) {
+    e.stopPropagation();
+    profileOpen = !profileOpen;
+    if (profileOpen) profileLines = (await profileSummary(session.profile, session.model || stat?.model || "")).lines || [];
+  }
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -132,6 +140,15 @@
   {/if}
   {#if stat?.listening}
     <div class="activity mono" data-testid="card-listening" title="A room_wait is open; replies from your own machines go straight in">listening on thread …{stat.listening.slice(-10)}</div>
+  {/if}
+  {#if session.profile}
+    <button class="profile-chip mono" data-testid="session-profile-chip" title="What this profile does"
+            onclick={toggleProfile}>◇ {profileName(session.profile)}</button>
+    {#if profileOpen}
+      <ul class="profile-summary" data-testid="session-profile-summary">
+        {#each profileLines as l}<li>{l}</li>{/each}
+      </ul>
+    {/if}
   {/if}
   {#if folder && folder !== session.name}
     <div class="folder mono" title={stat.cwd} data-testid="session-folder">{folder}</div>
@@ -272,4 +289,13 @@
   .title { font-size: var(--fs-1); color: var(--text-0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
   .activity { font-size: var(--fs-0); color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .activity.attn { color: var(--warn); }
+  .profile-chip {
+    align-self: flex-start; background: none; border: 1px solid var(--border-0); border-radius: var(--r-2);
+    color: var(--text-2); font-size: var(--fs-0); padding: 1px 6px; cursor: pointer;
+  }
+  .profile-chip:hover { color: var(--text-0); border-color: var(--accent-dim); }
+  .profile-summary {
+    margin: 2px 0 0; padding: 6px 8px 6px 20px; font-size: var(--fs-0); color: var(--text-1);
+    background: var(--surface-2); border: 1px solid var(--border-0); border-radius: var(--r-2);
+  }
 </style>

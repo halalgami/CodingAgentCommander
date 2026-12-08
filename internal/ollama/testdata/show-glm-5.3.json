@@ -1,0 +1,1 @@
+{"capabilities":["completion","thinking","tools"],"details":{"parent_model":"glm-5.3","family":"glm_dsa_moe","parameter_size":"753329940480","quantization_level":"FP8"},"model_info":{"glm_dsa_moe.context_length":1048576,"general.architecture":"glm_dsa_moe"},"modified_at":"2026-11-01T00:00:00Z","thinking":{"values":["low","high","max"],"default":"max"}}

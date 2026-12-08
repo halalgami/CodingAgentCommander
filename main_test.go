@@ -22,6 +22,10 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv("COMMANDER_CONFIG", filepath.Join(dir, "config.toml")); err != nil {
 		panic(err)
 	}
+	// Commander state written by tests (capability-sessions.json) goes here.
+	if err := os.Setenv("COMMANDER_STATE_DIR", filepath.Join(dir, "state")); err != nil {
+		panic(err)
+	}
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)

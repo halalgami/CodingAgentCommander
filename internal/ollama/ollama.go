@@ -18,7 +18,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,6 +29,9 @@ import (
 type Model struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+	// Capabilities as Ollama lists them ("completion", "tools", "thinking",
+	// "vision", ...). Empty means the listing didn't say.
+	Capabilities []string `json:"capabilities"`
 }
 
 // ErrKeyRejected reports that the upstream refused the API key.
@@ -97,7 +102,8 @@ func ListModels(ctx context.Context, apiBase string) ([]Model, error) {
 	}
 	var body struct {
 		Models []struct {
-			Name string `json:"name"`
+			Name         string   `json:"name"`
+			Capabilities []string `json:"capabilities"`
 		} `json:"models"`
 	}
 	// Cap the body: apiBase is user-supplied, and an unbounded decode would let
@@ -110,7 +116,147 @@ func ListModels(ctx context.Context, apiBase string) ([]Model, error) {
 		if m.Name == "" {
 			continue
 		}
-		out = append(out, Model{ID: m.Name, Label: "Ollama · " + m.Name})
+		out = append(out, Model{ID: m.Name, Label: "Ollama · " + m.Name, Capabilities: m.Capabilities})
 	}
 	return out, nil
+}
+
+// Info is what /api/show reports about one model.
+type Info struct {
+	// ContextLength from the first model_info key ending ".context_length"
+	// (sorted); 0 if none.
+	ContextLength int
+	Capabilities  []string
+	// ThinkingLevels as published, in order, normalised: JSON false -> "off",
+	// true -> "on", strings kept. Nil when the model publishes none.
+	ThinkingLevels []string
+	// ThinkingDefault normalised the same way; "" when none is published.
+	ThinkingDefault string
+}
+
+var (
+	// maxShowBody caps an /api/show response. A local Ollama can include the
+	// model's whole vocabulary in model_info, far over 1 MiB; ollama.com's
+	// answers are a few KB. Var so tests can shrink it.
+	maxShowBody int64 = 32 << 20
+	// showAllDeadline bounds one Discover's worth of /api/show calls, so a
+	// slow upstream can't hang the drawer. Var for tests.
+	showAllDeadline = 20 * time.Second
+)
+
+// showTimeout bounds a single /api/show call.
+const showTimeout = 15 * time.Second
+
+// Show fetches {apiBase}/api/show for name. Anonymous, like the listing.
+func Show(ctx context.Context, apiBase, name string) (Info, error) {
+	ctx, cancel := context.WithTimeout(ctx, showTimeout)
+	defer cancel()
+	reqBody, _ := json.Marshal(map[string]string{"model": name})
+	url := strings.TrimSuffix(apiBase, "/") + "/api/show"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(string(reqBody)))
+	if err != nil {
+		return Info{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return Info{}, fmt.Errorf("ollama show %s: %w", name, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		return Info{}, fmt.Errorf("ollama show %s: %s", name, resp.Status)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxShowBody+1))
+	if err != nil {
+		return Info{}, fmt.Errorf("ollama show %s: %w", name, err)
+	}
+	if int64(len(raw)) > maxShowBody {
+		return Info{}, fmt.Errorf("ollama show %s: response over %d bytes", name, maxShowBody)
+	}
+	// Decode only what we use; model_info values stay raw so a huge
+	// tokenizer array is never unpacked.
+	var body struct {
+		Capabilities []string                   `json:"capabilities"`
+		ModelInfo    map[string]json.RawMessage `json:"model_info"`
+		Thinking     *struct {
+			Values  []any `json:"values"`
+			Default any   `json:"default"`
+		} `json:"thinking"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return Info{}, fmt.Errorf("ollama show %s: decode: %w", name, err)
+	}
+	info := Info{Capabilities: body.Capabilities}
+	keys := make([]string, 0, len(body.ModelInfo))
+	for k := range body.ModelInfo {
+		if strings.HasSuffix(k, ".context_length") {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		var n int
+		if json.Unmarshal(body.ModelInfo[k], &n) == nil && n > 0 {
+			info.ContextLength = n
+			break
+		}
+	}
+	if body.Thinking != nil {
+		for _, v := range body.Thinking.Values {
+			if l := thinkingLevel(v); l != "" {
+				info.ThinkingLevels = append(info.ThinkingLevels, l)
+			}
+		}
+		info.ThinkingDefault = thinkingLevel(body.Thinking.Default)
+	}
+	return info, nil
+}
+
+// thinkingLevel normalises one published thinking value.
+func thinkingLevel(v any) string {
+	switch x := v.(type) {
+	case bool:
+		if x {
+			return "on"
+		}
+		return "off"
+	case string:
+		return x
+	default:
+		return ""
+	}
+}
+
+// ShowAll runs Show for every name, at most 6 at a time, within one overall
+// deadline. Failures and calls cut off by the deadline are omitted: the caller
+// leaves those catalog rows as they are.
+func ShowAll(ctx context.Context, apiBase string, names []string) map[string]Info {
+	ctx, cancel := context.WithTimeout(ctx, showAllDeadline)
+	defer cancel()
+	out := map[string]Info{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 6)
+	for _, n := range names {
+		wg.Add(1)
+		go func(name string) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-sem }()
+			info, err := Show(ctx, apiBase, name)
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			out[name] = info
+			mu.Unlock()
+		}(n)
+	}
+	wg.Wait()
+	return out
 }

@@ -1,0 +1,6 @@
+{"models":[
+ {"name":"glm-5.3","model":"glm-5.3","modified_at":"2026-11-01T00:00:00Z","size":1,"digest":"a","details":{},"capabilities":["completion","thinking","tools"]},
+ {"name":"kimi-k3","model":"kimi-k3","modified_at":"2026-07-27T08:00:00-07:00","size":1,"digest":"b","details":{},"capabilities":["vision","thinking","completion","tools"]},
+ {"name":"gpt-oss:120b","model":"gpt-oss:120b","modified_at":"2026-08-05T00:00:00Z","size":1,"digest":"c","details":{},"capabilities":["completion","thinking","tools"]},
+ {"name":"clef:27b","model":"clef:27b","modified_at":"2026-09-01T00:00:00Z","size":1,"digest":"d","details":{},"capabilities":["decision","vision"]}
+]}

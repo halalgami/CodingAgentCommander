@@ -61,6 +61,7 @@ func shutdownStepOrder() []string {
 // shutdownTimeout the goroutines are dumped there and the process exits rather
 // than freezing into a Force Quit.
 func (a *App) shutdown(ctx context.Context) {
+	a.shuttingDown.Store(true) // a proxy start cut short by the quit keeps the key
 	w, closeLog := openShutdownLog()
 	defer closeLog()
 	tr := newShutdownTrace(w, shutdownTimeout, func() { os.Exit(0) })
@@ -97,4 +98,5 @@ func (a *App) removeRouterFiles() {
 	p := a.litellmConfigPath()
 	_ = os.Remove(p)
 	_ = os.Remove(filepath.Join(filepath.Dir(p), router.HookFile))
+	_ = os.Remove(a.capSessionsPath())
 }

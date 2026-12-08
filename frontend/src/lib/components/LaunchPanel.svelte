@@ -2,12 +2,19 @@
   import { app, launch, pickFolder } from "../stores.svelte.js";
   import { prefs } from "../prefs.svelte.js";
   import Select from "./Select.svelte";
+  import ProfileRow from "./ProfileRow.svelte";
   import { pickerGroups, toggleProviderGroup } from "../modelGroupState.svelte.js";
 
   let busy = $state(false);
 
   const selectedRouted = $derived(!!app.models.find((m) => m.id === app.selectedModel)?.routed);
   const rcWanted = $derived(prefs.rcAutoEnable);
+
+  // "Pick an AWS model": the first Bedrock model in the catalog.
+  function pickAWS() {
+    const m = app.models.find((x) => x.provider === "bedrock" && x.routed);
+    if (m) app.selectedModel = m.id;
+  }
 
   async function go() {
     busy = true;
@@ -32,11 +39,16 @@
     bind:value={app.selectedModel}
     placeholder="model…"
   />
+  <ProfileRow
+    folder={app.folder} modelID={app.selectedModel}
+    bind:profile={app.selectedProfile} bind:remember={app.rememberProfile}
+    onpickaws={pickAWS} onlaunchanyway={go}
+  />
   {#if rcWanted && selectedRouted}
     <p class="dim" data-testid="rc-hint">Remote control skipped — native Anthropic sessions only</p>
   {/if}
-  <button class="launch" data-testid="launch-button" disabled={busy} onclick={go}>
-    {busy ? "LAUNCHING…" : "LAUNCH"}
+  <button class="launch" data-testid="launch-button" disabled={busy || !!app.launching} onclick={go}>
+    {busy || app.launching ? "LAUNCHING…" : "LAUNCH"}
   </button>
   {#if app.launchError}
     <p class="err" data-testid="launch-error">{app.launchError}</p>

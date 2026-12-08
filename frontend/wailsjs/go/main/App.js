@@ -118,6 +118,10 @@ export function DeleteLedger() {
   return window['go']['main']['App']['DeleteLedger']();
 }
 
+export function DeleteProfile(arg1) {
+  return window['go']['main']['App']['DeleteProfile'](arg1);
+}
+
 export function DeleteRaidPack(arg1) {
   return window['go']['main']['App']['DeleteRaidPack'](arg1);
 }
@@ -134,8 +138,8 @@ export function DiscardPackGen() {
   return window['go']['main']['App']['DiscardPackGen']();
 }
 
-export function DiscoverBedrockModels(arg1) {
-  return window['go']['main']['App']['DiscoverBedrockModels'](arg1);
+export function DiscoverBedrockModels(arg1, arg2) {
+  return window['go']['main']['App']['DiscoverBedrockModels'](arg1, arg2);
 }
 
 export function DiscoverOllamaModels() {
@@ -210,6 +214,10 @@ export function GrantThread(arg1, arg2) {
   return window['go']['main']['App']['GrantThread'](arg1, arg2);
 }
 
+export function HelperStatus() {
+  return window['go']['main']['App']['HelperStatus']();
+}
+
 export function HiddenRooms() {
   return window['go']['main']['App']['HiddenRooms']();
 }
@@ -270,8 +278,12 @@ export function LastScreenshot() {
   return window['go']['main']['App']['LastScreenshot']();
 }
 
-export function LaunchSession(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['LaunchSession'](arg1, arg2, arg3, arg4);
+export function LaunchProfile(arg1, arg2) {
+  return window['go']['main']['App']['LaunchProfile'](arg1, arg2);
+}
+
+export function LaunchSession(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['LaunchSession'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
 
 export function LeaveRoom(arg1) {
@@ -284,6 +296,10 @@ export function LedgerStatus() {
 
 export function ListCompanionPacks() {
   return window['go']['main']['App']['ListCompanionPacks']();
+}
+
+export function ListProfiles() {
+  return window['go']['main']['App']['ListProfiles']();
 }
 
 export function ListProjectDocs(arg1) {
@@ -422,6 +438,10 @@ export function PowerState() {
   return window['go']['main']['App']['PowerState']();
 }
 
+export function ProfileSummary(arg1, arg2) {
+  return window['go']['main']['App']['ProfileSummary'](arg1, arg2);
+}
+
 export function Progress() {
   return window['go']['main']['App']['Progress']();
 }
@@ -550,8 +570,8 @@ export function RestoreRoom(arg1) {
   return window['go']['main']['App']['RestoreRoom'](arg1);
 }
 
-export function ResumeSession(arg1, arg2, arg3, arg4, arg5) {
-  return window['go']['main']['App']['ResumeSession'](arg1, arg2, arg3, arg4, arg5);
+export function ResumeSession(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+  return window['go']['main']['App']['ResumeSession'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
 
 export function RevealFolder(arg1) {
@@ -600,6 +620,10 @@ export function SaveLoop(arg1) {
 
 export function SavePackGen() {
   return window['go']['main']['App']['SavePackGen']();
+}
+
+export function SaveProfile(arg1) {
+  return window['go']['main']['App']['SaveProfile'](arg1);
 }
 
 export function SaveRoomAttachment(arg1, arg2) {
@@ -652,6 +676,10 @@ export function SetAsturlabSettings(arg1) {
 
 export function SetCompanionKind(arg1) {
   return window['go']['main']['App']['SetCompanionKind'](arg1);
+}
+
+export function SetDefaultProfile(arg1) {
+  return window['go']['main']['App']['SetDefaultProfile'](arg1);
 }
 
 export function SetDeviceNetwork(arg1, arg2) {

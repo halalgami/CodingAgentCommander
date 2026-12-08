@@ -1,6 +1,9 @@
 package router
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -31,8 +34,9 @@ func TestGenerateConfigRoutedOnly(t *testing.T) {
 			MasterKey string `yaml:"master_key"`
 		} `yaml:"general_settings"`
 		LitellmSettings struct {
-			DropParams bool   `yaml:"drop_params"`
-			Callbacks  string `yaml:"callbacks"`
+			DropParams   bool   `yaml:"drop_params"`
+			ModifyParams bool   `yaml:"modify_params"`
+			Callbacks    string `yaml:"callbacks"`
 		} `yaml:"litellm_settings"`
 	}
 	if err := yaml.Unmarshal(out, &parsed); err != nil {
@@ -40,6 +44,9 @@ func TestGenerateConfigRoutedOnly(t *testing.T) {
 	}
 	if !parsed.LitellmSettings.DropParams {
 		t.Error("drop_params should be true")
+	}
+	if !parsed.LitellmSettings.ModifyParams {
+		t.Error("modify_params should be true (Bedrock Converse rejects tool history without a tool list)")
 	}
 	if parsed.LitellmSettings.Callbacks != HookModule+".proxy_handler_instance" {
 		t.Errorf("callbacks = %q, want the strip_thinking hook", parsed.LitellmSettings.Callbacks)
@@ -130,6 +137,72 @@ func TestThinkingSkipIDs(t *testing.T) {
 	got := ThinkingSkipIDs(models)
 	if len(got) != 1 || got[0] != "bedrock-claude" {
 		t.Errorf("ThinkingSkipIDs = %v, want [bedrock-claude] (only anthropic-on-bedrock)", got)
+	}
+}
+
+func TestToolModelIDs(t *testing.T) {
+	models := []config.Model{
+		// Converse-routed Bedrock models: base ids, geo/global prefix stripped.
+		{ID: "ergo-us", Provider: "bedrock", Upstream: "bedrock/converse/us.amazon.ergo-1.0"},
+		{ID: "ergo-global", Provider: "bedrock", Upstream: "bedrock/converse/global.amazon.ergo-1.0"},
+		{ID: "nova", Provider: "bedrock", Upstream: "bedrock/converse/amazon.nova-pro-v1:0"},
+		// Not converse-routed: LiteLLM's own tool gate already handles these.
+		{ID: "claude", Provider: "bedrock", Upstream: "bedrock/us.anthropic.claude-opus-5-5"},
+		{ID: "kimi", Provider: "zen", Upstream: "openai/kimi", KeyEnv: "ZEN_KEY"},
+		{ID: "opus", Provider: "anthropic"},
+	}
+	got := ToolModelIDs(models)
+	want := []string{"amazon.ergo-1.0", "amazon.nova-pro-v1:0"} // deduplicated, sorted
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("ToolModelIDs = %v, want %v", got, want)
+	}
+}
+
+func TestHookRegistersToolModels(t *testing.T) {
+	src := string(HookSource())
+	if !strings.Contains(src, ToolModelsEnv) {
+		t.Errorf("hook must read %s env", ToolModelsEnv)
+	}
+	if !strings.Contains(src, "supports_function_calling") {
+		t.Error("hook must register tool support for the listed models")
+	}
+}
+
+// TestHookKeepsToolsForErgo runs the generated hook inside Commander's own
+// LiteLLM venv and checks the regression end to end: without the hook, LiteLLM
+// drops `tools` for amazon.ergo-1.0 (drop_params), so the model never sees
+// Claude Code's tools. Skipped where the venv isn't installed.
+func TestHookKeepsToolsForErgo(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	py := filepath.Join(home, "Library", "Application Support", "Commander", "runtime", "venv", "bin", "python")
+	if _, err := os.Stat(py); err != nil {
+		t.Skip("Commander LiteLLM venv not installed")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, HookFile), HookSource(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	probe := `import sys, litellm
+from litellm.utils import get_optional_params
+litellm.drop_params = True
+tools = [{"type": "function", "function": {"name": "Read", "parameters": {"type": "object", "properties": {}}}}]
+def kept():
+    p = get_optional_params(model="converse/us.amazon.ergo-1.0", custom_llm_provider="bedrock", tools=tools, max_tokens=100)
+    return "tools" in p or "toolConfig" in p
+before = kept()
+sys.path.insert(0, sys.argv[1])
+import strip_thinking  # registers at import, as the proxy's callback import does
+print(before, kept())
+`
+	cmd := exec.Command(py, "-c", probe, dir)
+	cmd.Env = append(os.Environ(), ToolModelsEnv+"=amazon.ergo-1.0", "LITELLM_LOCAL_MODEL_COST_MAP=True")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("probe failed: %v\n%s", err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if got := lines[len(lines)-1]; got != "False True" {
+		t.Errorf("tools kept (before hook, after hook) = %q, want \"False True\"\n%s", got, out)
 	}
 }
 
@@ -241,5 +314,78 @@ func TestModelInfoEnv(t *testing.T) {
 	t.Setenv(OllamaAPIBaseEnv, "http://127.0.0.1:11434")
 	if got := ModelInfoEnv([]config.Model{ollama}); got != nil {
 		t.Fatalf("ModelInfoEnv overrode a user-set OLLAMA_API_BASE: %q", got)
+	}
+}
+
+// TestHookPython runs hook_test.py against the generated hook inside
+// Commander's LiteLLM venv. Skipped where the venv isn't installed.
+func TestHookPython(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	py := filepath.Join(home, "Library", "Application Support", "Commander", "runtime", "venv", "bin", "python")
+	if _, err := os.Stat(py); err != nil {
+		t.Skip("Commander LiteLLM venv not installed")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, HookFile), HookSource(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(py, "hook_test.py", dir)
+	cmd.Env = append(os.Environ(),
+		"LITELLM_LOCAL_MODEL_COST_MAP=True",
+		SkipThinkingEnv+"=bedrock-claude",
+		EffortMapEnv+`={"ergo":{"style":"reasoning-object","levels":{"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max","default":"medium"},"min_output":8192},"ollama-glm":{"style":"ollama-think","levels":{"low":"low","medium":"low","high":"high","xhigh":"high","max":"max","default":"low"},"off":"low","hasOff":true},"gptoss":{"style":"reasoning-effort","levels":{"low":"low","medium":"medium","high":"high","xhigh":"high","max":"high","default":"medium"}}}`,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("hook_test.py failed: %v\n%s", err, out)
+	}
+	t.Logf("%s", out)
+}
+
+func TestHookPatchesOllama(t *testing.T) {
+	src := string(HookSource())
+	for _, want := range []string{"OllamaChatConfig", "tool_name", "_snapshot_tool_calls", "_restore"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("hook source missing %q", want)
+		}
+	}
+}
+
+func TestGenerateConfigWebsearchEntry(t *testing.T) {
+	models := []config.Model{{ID: "ollama-glm-5.3", Provider: config.ProviderOllama, Upstream: "ollama_chat/glm-5.3", KeyEnv: config.OllamaKeyEnv, APIBase: "https://ollama.com"}}
+	out, err := GenerateConfig(models, "mk", Options{CapabilityURL: "http://127.0.0.1:4321", CapabilityToken: "tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	for _, want := range []string{"model_name: commander-websearch", "model: anthropic/commander-websearch", "api_base: http://127.0.0.1:4321/capability/anthropic", "api_key: tok"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in\n%s", want, s)
+		}
+	}
+}
+
+func TestGenerateConfigNoCapabilityNoEntry(t *testing.T) {
+	out, _ := GenerateConfig(nil, "mk", Options{})
+	if strings.Contains(string(out), "commander-websearch") {
+		t.Errorf("%s", out)
+	}
+}
+
+func TestNativeMediaEnv(t *testing.T) {
+	got := NativeMedia([]config.Model{
+		{ID: "bc", Provider: config.ProviderBedrock, Upstream: "bedrock/us.anthropic.claude-opus-5-5"},
+		{ID: "kimi", Provider: config.ProviderOllama, Upstream: "ollama_chat/kimi-k3", Capabilities: []string{"vision"}},
+		{ID: "glm", Provider: config.ProviderOllama, Upstream: "ollama_chat/glm-5.3"},
+		{ID: "opus", Provider: config.ProviderAnthropic},
+	})
+	if strings.Join(got["bc"], ",") != "image,document" || strings.Join(got["kimi"], ",") != "image" {
+		t.Errorf("%v", got)
+	}
+	if _, ok := got["glm"]; ok {
+		t.Errorf("glm reads nothing natively: %v", got)
+	}
+	if _, ok := got["opus"]; ok {
+		t.Errorf("native models aren't routed: %v", got)
 	}
 }

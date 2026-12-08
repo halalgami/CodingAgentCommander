@@ -124,6 +124,7 @@
     items.push({ label: "Settings", hint: "config", run: () => openSettings() });
     items.push({ label: "Providers", hint: "config", run: () => (app.drawer = "providers") });
     items.push({ label: "Models", hint: "config", run: () => (app.drawer = "models") });
+    items.push({ label: "Capabilities", hint: "profiles", run: () => (app.drawer = "capabilities") });
     items.push({ label: "About", hint: "app", run: () => (app.about = true) });
     items.push({ label: "Documents in another project…", hint: "documents", keepOpen: true, run: () => { query = "Docs: "; hi = 0; inputEl?.focus(); } });
     if (docRoot) items.push({ label: "Open Documents library", hint: "⌘⇧O", run: () => openLibrary(docRoot, "recent") });

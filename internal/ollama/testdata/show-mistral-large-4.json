@@ -1,0 +1,1 @@
+{"capabilities":["completion","thinking","tools","vision"],"details":{"family":"mistral"},"model_info":{"mistral.context_length":1048576},"modified_at":"2026-10-01T00:00:00Z","thinking":null}

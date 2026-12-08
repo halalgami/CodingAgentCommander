@@ -22,18 +22,16 @@ import (
 
 	"github.com/halalgami/CodingAgentCommander/internal/attach"
 	"github.com/halalgami/CodingAgentCommander/internal/autocont"
+	"github.com/halalgami/CodingAgentCommander/internal/capability"
 	"github.com/halalgami/CodingAgentCommander/internal/config"
 	"github.com/halalgami/CodingAgentCommander/internal/deps"
 	"github.com/halalgami/CodingAgentCommander/internal/hookmgr"
 	"github.com/halalgami/CodingAgentCommander/internal/launch"
-	"github.com/halalgami/CodingAgentCommander/internal/ledger/live"
-	"github.com/halalgami/CodingAgentCommander/internal/pricing"
 	"github.com/halalgami/CodingAgentCommander/internal/ptybridge"
 	"github.com/halalgami/CodingAgentCommander/internal/quota"
 	"github.com/halalgami/CodingAgentCommander/internal/router"
 	"github.com/halalgami/CodingAgentCommander/internal/sidebar"
 	"github.com/halalgami/CodingAgentCommander/internal/tmux"
-	"github.com/halalgami/CodingAgentCommander/internal/transcripts"
 	"github.com/halalgami/CodingAgentCommander/internal/winstate"
 	"github.com/halalgami/CodingAgentCommander/internal/wsterm"
 )
@@ -70,8 +68,9 @@ type App struct {
 	notifier Notifier
 	emitter  Emitter
 	quota    *quota.Sampler
-	// masterKey is a random per-run secret used to authenticate to the local
-	// LiteLLM proxy.
+	// masterKey authenticates to the local LiteLLM proxy. Kept in the
+	// keychain and reused across a restart only for surviving routed sessions
+	// (proxy_identity.go); replaced otherwise.
 	masterKey string
 	// wsToken is a random per-run secret gating the /ws terminal stream and the
 	// /notify hook endpoint against other local processes / browser pages.
@@ -98,6 +97,16 @@ type App struct {
 	// whether the installed Claude Code takes the http Stop hook (≥ 2.1.210).
 	autocont *autocont.Tracker
 	hookHTTP atomic.Bool
+	// caps is the capability layer: profiles per routed session, image/PDF
+	// text and web search for the hook (capability_app.go).
+	caps capState
+	// proxyReused: the controller holds the previous run's key and port for
+	// surviving sessions (proxy_identity.go). Guarded by routerMu once started.
+	proxyReused bool
+	// reapedProxy: startup just killed an orphaned proxy of ours, so a busy
+	// port may be it letting go. shuttingDown: a quit is in progress.
+	reapedProxy  bool
+	shuttingDown atomic.Bool
 
 	// errors reported during startup wait for the frontend (TakeStartupErrors)
 	errMu       sync.Mutex
@@ -363,11 +372,13 @@ func (a *App) startup(ctx context.Context) {
 	// calls with the Claude login). Anthropic is asked for new models only when
 	// the user presses Refresh in the Models drawer (RefreshModels); the
 	// built-in catalog above covers every model known at build time.
-	a.masterKey = randomHex(24)
+	// The proxy keeps its key and port across restarts (proxy_identity.go):
+	// sessions surviving in tmux carry both in their environment.
 	a.wsToken = randomHex(24)
 	// Reap any litellm orphaned by a prior unclean exit before starting fresh.
-	router.ReapStale(a.litellmConfigPath())
-	a.router = router.NewController(0)
+	a.reapedProxy = router.ReapStale(a.litellmConfigPath())
+	a.initProxyIdentity()
+	a.capInit(capability.NewService(capability.MacExtractor{}, capability.NewProxyDescriber(a.proxyTarget)))
 	a.startWS()
 	// Pasted/captured attachments older than a week are this app's to delete;
 	// dropped files were never copied and are untouched.
@@ -391,6 +402,8 @@ func (a *App) startup(ctx context.Context) {
 	a.windows = winstate.Open(a.winStatePath())
 	a.sidebar = sidebar.Open(a.sidebarPath())
 	a.reconcile(a.reconcileWindows()) // adopt any windows surviving from a prior run
+	a.rebuildCapRegistry()            // routed sessions keep their profiles across a restart
+	a.resumeRoutedSessions()          // and get their proxy back (same port and key)
 	a.initCompanion()                 // load config, reconcile the overlay with its kind, push state
 }
 
@@ -480,6 +493,7 @@ func (a *App) startWS() {
 	})
 	mux.HandleFunc("/stop", a.stopHandler())
 	mux.HandleFunc("/mcp", a.mcpHandler()) // room tools, bearer token per session (rooms spec §10.1)
+	a.capRoutes(mux)                       // capability layer for the LiteLLM hook (capability_app.go)
 	go func() { _ = http.Serve(ln, mux) }()
 }
 
@@ -488,65 +502,6 @@ func (a *App) WSPort() int { return a.wsPort }
 
 // WSToken returns the per-run token the frontend must present on the /ws stream.
 func (a *App) WSToken() string { return a.wsToken }
-
-// SessionStats returns the card data for a session.
-func (a *App) SessionStats(windowID string) SessionStats {
-	a.mu.Lock()
-	r := a.sessions[windowID]
-	if r == nil {
-		a.mu.Unlock()
-		return SessionStats{}
-	}
-	model, provider, status := r.Model, r.Provider, r.Status
-	cwd, tpath, launched := r.Cwd, r.TranscriptPath, r.LaunchedAt
-	sid := r.ClaudeSessionID
-	remoteControl := r.RemoteControl
-	a.mu.Unlock()
-
-	st := SessionStats{
-		Model: model, Provider: provider, Status: status,
-		UptimeSeconds: int(a.now().Sub(launched).Seconds()),
-		RemoteControl: remoteControl,
-		Cwd:           cwd,
-	}
-	st.SessionID = sid
-	if sid != "" {
-		st.AutoContinues = a.autocont.Count(sid)
-	}
-	if g := a.ra(); g != nil {
-		st.Listening = g.listening(windowID)
-	}
-	var ls live.Session
-	ok := false
-	if sid != "" {
-		ls, ok = a.ledger.tracker.Get(sid)
-	}
-	if ok {
-		st.Title, st.Activity, st.Tool, st.Target = ls.Title, string(ls.State), ls.Tool, ls.Target
-		st.Summary, st.ActivitySince, st.Unread = ls.Summary, ls.SinceMs, ls.Unread
-		st.ContextTokens, st.Turns = int(ls.ContextTokens), int(ls.Messages)
-		st.Hotspot = ls.State == live.Tool && a.ledger.isHotspot(cwd, ls.TargetPath)
-	} else {
-		if tpath == "" {
-			if p, err := transcripts.NewestTranscript(a.projectsRoot(), cwd); err == nil {
-				tpath = p
-			}
-		}
-		if tpath != "" {
-			st.ContextTokens, st.Turns = a.transcriptStats(tpath)
-		}
-	}
-	if m, ok := a.modelByID(model); ok {
-		// Every session bands by context fullness now. The dollar band it
-		// replaced only ever applied to models carrying a rate, which in
-		// practice meant the hand-written native Anthropic table — sessions
-		// billed by subscription, where a per-turn figure was invented and
-		// cost-red was noise.
-		st.ContextWindow = m.ContextWindow()
-		st.Band = pricing.ContextBand(st.ContextTokens, st.ContextWindow)
-	}
-	return st
-}
 
 // PickFolder opens a native directory picker and returns the chosen absolute
 // path, or "" if the user cancels.

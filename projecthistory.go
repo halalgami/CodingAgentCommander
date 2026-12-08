@@ -22,6 +22,11 @@ type ProjectEntry struct {
 	LastOpened  int64  `json:"lastOpened"` // unix milliseconds
 	OpenCount   int    `json:"openCount"`
 	Pinned      bool   `json:"pinned"`
+	// Profile is the capability profile remembered for this folder ("Remember
+	// for this folder" in the launch panel). Empty = the default profile.
+	Profile string `json:"profile,omitempty"`
+	// LastProfile is the profile of the last routed launch here (resume pre-fill).
+	LastProfile string `json:"lastProfile,omitempty"`
 }
 
 // ProjectView is ProjectEntry plus a transient, NON-persisted existence flag for
@@ -226,5 +231,46 @@ func (a *App) mutateProject(folder string, fn func(*ProjectEntry)) error {
 			break
 		}
 	}
+	return saveProjectHistory(h)
+}
+
+// folderProfile returns the folder's remembered profile and the profile of its
+// last routed launch. Both are empty for an unknown folder.
+func (a *App) folderProfile(folder string) (bound, last string) {
+	key := cleanFolderKey(folder)
+	a.historyMu.Lock()
+	defer a.historyMu.Unlock()
+	for _, e := range loadProjectHistory().Projects {
+		if e.Folder == key {
+			return e.Profile, e.LastProfile
+		}
+	}
+	return "", ""
+}
+
+// setFolderProfile remembers a profile for the folder, adding the folder to the
+// history if it isn't there yet. An empty id forgets it.
+func (a *App) setFolderProfile(folder, id string) error {
+	return a.upsertProject(folder, func(e *ProjectEntry) { e.Profile = id })
+}
+
+// upsertProject is mutateProject that creates the row when it is missing.
+func (a *App) upsertProject(folder string, fn func(*ProjectEntry)) error {
+	key := cleanFolderKey(folder)
+	if key == "" {
+		return nil
+	}
+	a.historyMu.Lock()
+	defer a.historyMu.Unlock()
+	h := loadProjectHistory()
+	for i := range h.Projects {
+		if h.Projects[i].Folder == key {
+			fn(&h.Projects[i])
+			return saveProjectHistory(h)
+		}
+	}
+	e := ProjectEntry{Folder: key, Label: filepath.Base(key)}
+	fn(&e)
+	h.Projects = append(h.Projects, e)
 	return saveProjectHistory(h)
 }

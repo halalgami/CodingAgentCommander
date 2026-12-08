@@ -32,6 +32,11 @@ type Record struct {
 	// Tag is the COMMANDER_TAG this window was launched with (auto-continue
 	// identifies the stopping window by it), so it survives a restart too.
 	Tag string `json:"tag,omitempty"`
+	// Profile is the capability profile a routed session was launched with.
+	Profile string `json:"profile,omitempty"`
+	// Provider is the session model's provider at launch (the AWS guard must
+	// not depend on the model staying in the catalog).
+	Provider string `json:"provider,omitempty"`
 }
 
 // Store is a window id -> Record map persisted to path. A Store with an empty
@@ -98,6 +103,17 @@ func (s *Store) Update(windowID string, fn func(*Record)) error {
 	fn(&r)
 	s.recs[windowID] = r
 	return s.save()
+}
+
+// All returns a copy of every record, keyed by window id.
+func (s *Store) All() map[string]Record {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]Record, len(s.recs))
+	for k, v := range s.recs {
+		out[k] = v
+	}
+	return out
 }
 
 // Delete forgets a window.

@@ -639,7 +639,7 @@ func (a *App) StartFromMessage(room, ref, modelID, prompt string) (SessionInfo, 
 	}
 	// "--" ends the options: the prompt is never read as a flag. Control
 	// characters go: the prompt is typed into a terminal session.
-	si, err := a.startSession(sum.Folder, m, []string{"--", rooms.Clean(prompt)})
+	si, err := a.startSession(sum.Folder, m, []string{"--", rooms.Clean(prompt)}, "")
 	if err != nil {
 		return si, err
 	}

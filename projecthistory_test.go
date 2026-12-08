@@ -175,3 +175,32 @@ func projectsContain(ps []ProjectEntry, folder string) bool {
 	}
 	return false
 }
+
+func TestFolderProfileBinding(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("COMMANDER_CONFIG", filepath.Join(dir, "config.toml"))
+	a := NewApp()
+	pa := filepath.Join(dir, "a")
+	if err := os.MkdirAll(pa, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if bound, last := a.folderProfile(pa); bound != "" || last != "" {
+		t.Fatalf("fresh folder: %q %q", bound, last)
+	}
+	if err := a.setFolderProfile(pa, "aws-only"); err != nil {
+		t.Fatal(err)
+	}
+	if bound, _ := a.folderProfile(pa + "/"); bound != "aws-only" {
+		t.Fatalf("bound: %q", bound)
+	}
+	a.recordProjectOpen(pa, "m1")
+	if bound, _ := a.folderProfile(pa); bound != "aws-only" {
+		t.Fatalf("launch dropped binding: %q", bound)
+	}
+	if err := a.RemoveProject(pa); err != nil {
+		t.Fatal(err)
+	}
+	if bound, _ := a.folderProfile(pa); bound != "" {
+		t.Fatalf("binding survived remove: %q", bound)
+	}
+}
