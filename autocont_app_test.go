@@ -247,7 +247,7 @@ func TestReconcileRestoresTag(t *testing.T) {
 	ch := &captureHost{windows: []tmux.WindowState{{ID: "@5", Name: "p", Cwd: "/tmp/p"}}}
 	a.host = ch
 	_ = a.windows.Set("@5", winstate.Record{Model: "glm", SessionID: "s5", Tag: "t5"})
-	a.reconcile(a.reconcileWindows())
+	a.adoptSurvivingWindows()
 	if r := a.sessions["@5"]; r == nil || r.Tag != "t5" {
 		t.Fatalf("rec = %+v", r)
 	}

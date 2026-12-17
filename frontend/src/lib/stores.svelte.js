@@ -2,6 +2,8 @@
 // never import wailsjs directly. Every action that can fail in a plain
 // browser (no Wails runtime) catches and no-ops, keeping the shell mountable.
 import { retiredLaunchWarning } from "./ollama-discover.js";
+import { launchableModels } from "./modelGroups.js";
+import { localStartKind } from "./local-start.js";
 import {
   Config, LaunchSession, ResumeSession, LastChat, ChatLog, ListSessions, SelectSession, PickFolder,
   KillSession, RenameSession, SessionStats, KeyStatus, SetKey, ClearKey,
@@ -45,7 +47,15 @@ export const app = $state({
   drawer: null,            // null | "providers" | "models" | "settings" | "usage" | "history"
   settingsTab: "look",     // last Settings tab; kept until the app quits
   launchConfirm: null,     // null | { folder, modelID, missing, last } — drives LaunchConfirmModal
-  retiredWarn: null,       // null | { warning, modelID, resumeID } — drives RetiredWarnModal
+  retiredWarn: null,
+  localStart: null,        // null | { kind: "app"|"cli", retry } — drives LocalStartModal (Phase D)
+  localLoading: "",
+  localInstallOpen: false, // LocalOllamaInstall modal
+  localAddOpen: false,     // LocalModelModal
+  localAddHidden: false,   // the add window hidden while its download or check runs
+  localAddStatus: "",      // one line on that hidden download or check
+  focusLocalModels: 0,     // bumped to scroll Capabilities to Local models
+  localInstallDone: 0,     // bumped when the runtime install finishes        // "Loading <model> into memory…" while a local model warms up       // null | { warning, modelID, resumeID } — drives RetiredWarnModal
   chatLog: null,           // null | { folder, info, modelID, msgs, error } — drives ChatLogView
   about: false,            // About modal open?
   paletteOpen: false,
@@ -179,7 +189,7 @@ function preferredModel() {
 // it must not re-run the dependency preflight, and it must leave a selection the
 // user has already made alone unless that model has gone away.
 export async function reloadModels() {
-  try { app.models = await Config(); } catch { return; }
+  try { app.models = launchableModels(await Config()); } catch { return; }
   try { app.catalog = await Models(); } catch {}
   if (app.models.length && !app.models.some((m) => m.id === app.selectedModel)) {
     app.selectedModel = preferredModel();
@@ -192,7 +202,7 @@ export async function loadAll() {
   // dayRollover.js, this call is the only place that touches it.
   try { app.firstRunOfDay = computeFirstRunOfDay(Date.now()); } catch {}
   try {
-    app.models = await Config();
+    app.models = launchableModels(await Config());
     if (app.models.length && !app.selectedModel) app.selectedModel = preferredModel();
   } catch {}
   try { app.keys = await KeyStatus(); } catch {}
@@ -360,6 +370,12 @@ export async function launch(resumeID = "", { force = false, profile, remember, 
   } catch (e) {
     const pf = parsePreflight(e);
     if (pf) { app.preflight = { ...pf, action: "launch", folder: app.folder, resumeID, profile: pid, remember: rem }; return; }
+    const kind = localStartKind(e);
+    if (kind) {
+      const folder = app.folder, model = app.selectedModel;
+      app.localStart = { kind, retry: () => { app.folder = folder; app.selectedModel = model; return launch(resumeID, { force: true, profile: pid, remember: rem, skipCheck }); } };
+      return;
+    }
     app.launchError = "" + e;
     maybeOfferLitellmInstall(e);
   } finally {
@@ -543,6 +559,8 @@ export async function swapSession(windowID, modelID, skipCheck = false) {
   } catch (e) {
     const pf = parsePreflight(e);
     if (pf) { app.preflight = { ...pf, action: "swap", windowID }; return; }
+    const kind = localStartKind(e);
+    if (kind) { app.localStart = { kind, retry: () => swapSession(windowID, modelID, skipCheck) }; return; }
     toast("" + e, "error"); maybeOfferLitellmInstall(e);
   }
 }
@@ -552,17 +570,17 @@ export async function swapSession(windowID, modelID, skipCheck = false) {
 export async function saveKey(env, value) {
   await SetKey(env, value.trim());
   app.keys = await KeyStatus();
-  app.models = await Config();
+  app.models = launchableModels(await Config());
   app.providers = await ListProviders();
 }
 export async function clearKey(env) {
   await ClearKey(env);
   app.keys = await KeyStatus();
-  app.models = await Config();
+  app.models = launchableModels(await Config());
   app.providers = await ListProviders();
 }
 export function providerLabel(type) {
-  return { "opencode-go": "OpenCode Zen/Go", bedrock: "AWS Bedrock", "ollama-cloud": "Ollama Cloud" }[type] ?? type;
+  return { "opencode-go": "OpenCode Zen/Go", bedrock: "AWS Bedrock", "ollama-cloud": "Ollama Cloud", "ollama-local": "Ollama · this Mac" }[type] ?? type;
 }
 export async function addProvider(type, apiBase = "", region = "") {
   await AddProvider(type, apiBase, region);
@@ -574,7 +592,7 @@ export async function removeProvider(type) {
   app.providers = await ListProviders();
   app.keys = await KeyStatus();
   app.catalog = await Models();
-  app.models = await Config();
+  app.models = launchableModels(await Config());
 }
 export async function discoverZen() {
   return await DiscoverZenModels();
@@ -589,13 +607,13 @@ export async function discoverOllama() {
 export async function addModel(model) {
   await AddModel(model);
   app.catalog = await Models();
-  app.models = await Config();
+  app.models = launchableModels(await Config());
   app.keys = await KeyStatus();
 }
 export async function removeModel(id) {
   await RemoveModel(id);
   app.catalog = await Models();
-  app.models = await Config();
+  app.models = launchableModels(await Config());
   app.keys = await KeyStatus();
 }
 export async function setModelAutoContinue(id, on) {

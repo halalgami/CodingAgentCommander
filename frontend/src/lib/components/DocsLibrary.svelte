@@ -4,7 +4,8 @@
   import DocList from "./DocList.svelte";
   import DocReader from "./DocReader.svelte";
   import DocHelper from "./DocHelper.svelte";
-  import { lib, closeLibrary, toggleLayout } from "../docview.svelte.js";
+  import DocRail from "./DocRail.svelte";
+  import { lib, closeLibrary, toggleLayout, helperOpen, toggleHelper } from "../docview.svelte.js";
   import { listProjectDocs, listSessionDocs } from "../projectdocs.js";
   import { togglePin, sessionTabLists } from "../docs.js";
   import { prefs, setPref } from "../prefs.svelte.js";
@@ -23,12 +24,8 @@
 
   const reqKey = $derived(lib.root + "::" + lib.windowID);
 
-  // The helper column's shown/hidden state is a pref; lib.helperOpen mirrors it.
-  lib.helperOpen = prefs.docHelperOpen !== false;
-  function toggleHelper() {
-    lib.helperOpen = !lib.helperOpen;
-    setPref("docHelperOpen", lib.helperOpen);
-  }
+  // The helper column's shown/hidden state is the docHelperOpen pref.
+  const showHelper = $derived(helperOpen());
 
   async function load() {
     const windowID = lib.windowID, root = lib.root, key = root + "::" + windowID;
@@ -98,9 +95,12 @@
     setPref("docPins", togglePin(safe, root, lib.sel));
   }
 
-  // Esc steps back one level: main view -> drawer -> closed.
+  // Esc steps back one level: contents -> list (reading mode) -> main view ->
+  // drawer -> closed.
   function back() {
-    if (lib.layout === "main") lib.layout = "drawer";
+    if (lib.contentsOpen) lib.contentsOpen = false;
+    else if (lib.listOpen && lib.sel) lib.listOpen = false;
+    else if (lib.layout === "main") lib.layout = "drawer";
     else closeLibrary();
   }
 
@@ -182,9 +182,9 @@
     <span class="proj" data-testid="docs-project" title={root}>{projectName}</span>
     <span class="sp"></span>
     <button
-      class="hbtn" data-testid="helper-toggle" aria-pressed={lib.helperOpen ? "true" : "false"}
-      title={lib.helperOpen ? "Hide the helper" : "Show the helper"} onclick={toggleHelper}
-    >Helper</button>
+      class="hbtn" class:on={showHelper} data-testid="helper-toggle" aria-pressed={showHelper ? "true" : "false"}
+      title={showHelper ? "Hide the helper (⌘⇧H)" : "Show the helper (⌘⇧H)"} onclick={toggleHelper}
+    >◨ Helper</button>
     <button class="hbtn" data-testid="docs-refresh" title="Refresh" onclick={refresh} disabled={loading}>⟳</button>
     <button
       class="hbtn" data-testid="docs-popout" onclick={toggleLayout}
@@ -196,12 +196,16 @@
     >✕</button>
   </header>
   <div class="cols">
-    <DocList listing={current} error={fresh ? error : ""} pending={!fresh} {now} {pins} />
+    {#if lib.listOpen || !lib.sel}
+      <DocList listing={current} error={fresh ? error : ""} pending={!fresh} {now} {pins} />
+    {:else}
+      <DocRail />
+    {/if}
     <DocReader
       {root} rel={lib.sel} {entry} {now} {refreshKey}
       pinned={pins.includes(lib.sel)} {onpin}
     />
-    {#if lib.helperOpen}
+    {#if showHelper}
       <!-- Same trusted root as the reader: "" until the current listing lands. -->
       <aside class="helper-slot" data-testid="docs-helper-slot">
         <DocHelper {root} rel={root ? lib.sel : ""} {refreshKey} />
@@ -248,6 +252,7 @@
     border-radius: var(--r-1); padding: 3px 7px; cursor: pointer; font-size: var(--fs-1);
   }
   .hbtn:hover:not(:disabled) { border-color: var(--border-0); color: var(--text-0); }
+  .hbtn.on { border-color: var(--accent-dim); color: var(--accent); }
   .cols { flex: 1; display: flex; min-height: 0; }
   .sentinel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .helper-slot { width: 280px; flex-shrink: 0; border-left: 1px solid var(--border-0); overflow-y: auto; }

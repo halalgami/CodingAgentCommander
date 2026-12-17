@@ -23,6 +23,9 @@ const (
 	// EnvMaxContext tells Claude Code the routed model's window. Unset, it
 	// assumes 1M for an unknown id and would compact too late on a smaller one.
 	EnvMaxContext = "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
+	// EnvMaxOutput caps a local model's reply, so a reply can't outgrow the
+	// context the model was loaded with (num_ctx).
+	EnvMaxOutput = "CLAUDE_CODE_MAX_OUTPUT_TOKENS"
 	// EnvCustomHeaders makes Claude Code send the session tag on every request
 	// (X-Commander-Tag), so the proxy's capability layer knows the session's
 	// profile. Routed sessions only.
@@ -62,7 +65,7 @@ const RoutedMaxRetries = "2"
 // so a routed session's proxy vars can't survive into a later native one — see
 // tmux.LaunchSpec.ClearEnv.
 func EnvKeys() []string {
-	keys := []string{EnvModel, EnvBaseURL, EnvAuthToken, EnvMaxRetries, EnvSubagentModel, EnvSubagentForce, EnvMaxContext, EnvCustomHeaders}
+	keys := []string{EnvModel, EnvBaseURL, EnvAuthToken, EnvMaxRetries, EnvSubagentModel, EnvSubagentForce, EnvMaxContext, EnvMaxOutput, EnvCustomHeaders}
 	for _, t := range helperTiers {
 		keys = append(keys, tierEnv(t, ""), tierEnv(t, "_NAME"), tierEnv(t, "_DESCRIPTION"))
 	}

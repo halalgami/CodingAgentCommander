@@ -2,10 +2,10 @@
   // The reader column: bar + sandboxed frame. Go renders and sanitizes; this
   // component parses nothing (spec R2.2).
   import { openURL } from "../stores.svelte.js";
-  import { lib } from "../docview.svelte.js";
+  import { lib, selectDoc } from "../docview.svelte.js";
   import { theme } from "../theme/theme.svelte.js";
   import { renderProjectDoc, openProjectDoc } from "../projectdocs.js";
-  import { DOC_SANDBOX, docSrcdoc, classifyDocLink, resolveDocRel, joinDocPath, relDocTime } from "../docs.js";
+  import { DOC_SANDBOX, docSrcdoc, docContentsSrcdoc, classifyDocLink, resolveDocRel, joinDocPath, relDocTime } from "../docs.js";
 
   // refreshKey: bumped by the header's Refresh to re-render the open doc.
   let { root, rel, entry = null, now = 0, refreshKey = 0, pinned = false, onpin } = $props();
@@ -25,13 +25,14 @@
     if (key !== shownKey) {
       // A different document: drop the old frame and links at once, so a
       // stale link can never be resolved against the new rel.
-      render = null; links = []; error = ""; shownKey = key;
+      render = null; links = []; error = ""; shownKey = key; lib.headings = [];
     }
     loading = true;
     try {
       const out = await renderProjectDoc(r, rl);
       if (mine !== seq) return;
-      render = { html: out.html, css: out.css };
+      render = { html: out.html, css: out.css, contents: out.contentsHtml ?? "" };
+      lib.headings = out.headings ?? [];
       // An inert link (javascript:, #anchor, unknown scheme) and a relative
       // one that climbs out of the project are not offered at all — the list
       // must not be a way to reach what the sanitizer or the guard refuses.
@@ -71,8 +72,17 @@
   }
   const srcdoc = $derived.by(() => {
     theme.h; theme.c;
-    return render ? docSrcdoc(render.html, (render.css ?? "") + MEASURE, themeVars()) : "";
+    if (!render) return "";
+    const css = (render.css ?? "") + MEASURE;
+    // With contents available the frame always carries them; showing or
+    // hiding slides the frame (below) instead of re-rendering it, which
+    // would reload the document and lose the reading position. The frame is
+    // sandboxed without scripts, so its scroll can't be read or restored.
+    return render.contents
+      ? docContentsSrcdoc(render.html, css, themeVars(), render.contents)
+      : docSrcdoc(render.html, css, themeVars());
   });
+  const contentsHidden = $derived(!!render?.contents && !lib.contentsOpen);
 
   const parts = $derived(rel ? rel.split("/") : []);
   const fullPath = $derived(rel ? joinDocPath(root, rel) : "");
@@ -82,7 +92,7 @@
     if (l.kind === "external") { openURL(l.href); return; }
     // Resolved here, re-validated by the Go guard on render.
     const target = resolveDocRel(rel, l.href);
-    if (target) lib.sel = target;
+    if (target) selectDoc(target);
   }
 
   async function copyPath() {
@@ -104,7 +114,11 @@
 
 <section class="reader" data-testid="docs-reader">
   {#if rel}
-    <div class="rbar">
+    <!-- A click inside the sandboxed frame takes keyboard focus where this
+         window can't hear it (opaque origin). A click on this bar hands it back
+         to the panel, so ⌘\ and ⌘⇧H work again; focus is never pulled out of
+         the frame on its own (doc-viewer spec R2.5). -->
+    <div class="rbar" data-testid="docs-reader-bar" role="toolbar" tabindex="-1" onpointerup={(e) => e.currentTarget.closest('[data-testid="docs-library"]')?.focus()}>
       <span class="crumb" title={fullPath}>
         {#if parts.length > 1}{parts.slice(0, -1).join(" / ")} / {/if}<b>{parts[parts.length - 1]}</b>
       </span>
@@ -156,7 +170,9 @@
         including a link click or a keypress — which is why Escape does not act
         while the frame holds focus; the ✕ and ⤢ do.
       -->
-      <iframe data-testid="docs-frame" title={rel} sandbox={DOC_SANDBOX} {srcdoc}></iframe>
+      <div class="framewrap" class:shift={contentsHidden} data-testid="docs-frame-wrap" data-contents={contentsHidden ? "hidden" : "shown"}>
+        <iframe data-testid="docs-frame" title={rel} sandbox={DOC_SANDBOX} {srcdoc}></iframe>
+      </div>
     {/if}
   {:else}
     <p class="empty">Select a document.</p>
@@ -197,7 +213,10 @@
   .pop button:hover { background: var(--surface-3); }
   .ltext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lkind { color: var(--text-2); font-size: var(--fs-0); white-space: nowrap; }
-  iframe { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--surface-0); }
+  .framewrap { flex: 1; display: flex; min-height: 0; overflow: hidden; }
+  iframe { flex: none; width: 100%; min-height: 0; border: 0; background: var(--surface-0); }
+  /* Contents hidden: its 240px column (docs.js CONTENTS_CSS) slides out of view. */
+  .framewrap.shift iframe { width: calc(100% + 240px); margin-left: -240px; }
   .err { color: var(--crit); font-size: var(--fs-1); margin: var(--sp-4); }
   .empty { color: var(--text-2); font-size: var(--fs-1); margin: auto; }
 </style>

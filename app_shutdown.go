@@ -38,6 +38,18 @@ func (a *App) shutdownSteps() []shutdownStep {
 			router.ReapStale(a.litellmConfigPath())
 			a.removeRouterFiles()
 		}},
+		// Commander's own Ollama child (managed runtime or the user's CLI run
+		// by Commander); the user's Ollama.app is never touched. Bounded: SIGTERM,
+		// then SIGKILL after 2 s.
+		{"local ollama", func() {
+			a.stopLocalWork() // a running check and its scratch proxy
+			a.lo.mu.Lock()
+			rt := a.lo.rt
+			a.lo.mu.Unlock()
+			if rt != nil {
+				rt.Stop()
+			}
+		}},
 		{"ai calls", a.aiCancelAll}, // Asturlab + doc helper; cancel only, never waits
 		{"rooms", a.closeRooms},
 	}

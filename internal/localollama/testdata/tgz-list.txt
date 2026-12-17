@@ -1,0 +1,57 @@
+-rwxr-xr-x  0 runner staff 82273600 Dec 11 08:21 ollama
+-rwxr-xr-x  0 runner staff 22697696 Dec 11 08:21 llama-server
+-rwxr-xr-x  0 runner staff 13621008 Dec 11 08:22 llama-quantize
+-rw-r--r--  0 runner staff    52560 Dec 11 08:22 libggml-blas.so
+-rw-r--r--  0 runner staff  1652928 Dec 11 08:22 libggml-cpu-alderlake.so
+-rw-r--r--  0 runner staff  1951072 Dec 11 08:22 libggml-cpu-cannonlake.so
+-rw-r--r--  0 runner staff  1923568 Dec 11 08:22 libggml-cpu-cascadelake.so
+-rw-r--r--  0 runner staff  1923696 Dec 11 08:22 libggml-cpu-cooperlake.so
+-rw-r--r--  0 runner staff  1661184 Dec 11 08:22 libggml-cpu-haswell.so
+-rw-r--r--  0 runner staff  1931840 Dec 11 08:22 libggml-cpu-icelake.so
+-rw-r--r--  0 runner staff  1501328 Dec 11 08:22 libggml-cpu-ivybridge.so
+-rw-r--r--  0 runner staff  1509504 Dec 11 08:22 libggml-cpu-piledriver.so
+-rw-r--r--  0 runner staff  1491392 Dec 11 08:22 libggml-cpu-sandybridge.so
+-rw-r--r--  0 runner staff  2166592 Dec 11 08:22 libggml-cpu-sapphirerapids.so
+-rw-r--r--  0 runner staff  1942832 Dec 11 08:22 libggml-cpu-skylakex.so
+-rw-r--r--  0 runner staff  1117648 Dec 11 08:22 libggml-cpu-sse42.so
+-rw-r--r--  0 runner staff  1130032 Dec 11 08:22 libggml-cpu-x64.so
+-rw-r--r--  0 runner staff  1931952 Dec 11 08:22 libggml-cpu-zen4.so
+-rwxr-xr-x  0 runner staff   842224 Dec 11 08:22 libggml-base.1.2.0.dylib
+lrwxr-xr-x  0 runner staff        0 Dec 11 08:19 libggml-base.1.dylib -> libggml-base.1.2.0.dylib
+lrwxr-xr-x  0 runner staff        0 Dec 11 08:19 libggml-base.dylib -> libggml-base.1.dylib
+-rwxr-xr-x  0 runner staff    57728 Dec 11 08:22 libggml.1.2.0.dylib
+lrwxr-xr-x  0 runner staff        0 Dec 11 08:19 libggml.1.dylib -> libggml.1.2.0.dylib
+lrwxr-xr-x  0 runner staff        0 Dec 11 08:19 libggml.dylib -> libggml.1.dylib
+-rwxr-xr-x  0 runner staff  6107296 Dec 11 08:22 libllama-common.1.1.1.dylib
+lrwxr-xr-x  0 runner staff        0 Dec 11 08:19 libllama-common.1.dylib -> libllama-common.1.1.1.dylib
+lrwxr-xr-x  0 runner staff        0 Dec 11 08:19 libllama-common.dylib -> libllama-common.1.dylib
+-rwxr-xr-x  0 runner staff   108464 Dec 11 08:22 libllama-quantize-impl.dylib
+-rwxr-xr-x  0 runner staff  4431872 Dec 11 08:22 libllama-server-impl.dylib
+-rwxr-xr-x  0 runner staff  4883008 Dec 11 08:22 libllama.1.1.1.dylib
+lrwxr-xr-x  0 runner staff        0 Dec 11 08:19 libllama.1.dylib -> libllama.1.1.1.dylib
+lrwxr-xr-x  0 runner staff        0 Dec 11 08:19 libllama.dylib -> libllama.1.dylib
+-rwxr-xr-x  0 runner staff  2476032 Dec 11 08:22 libmtmd.1.1.1.dylib
+lrwxr-xr-x  0 runner staff        0 Dec 11 08:19 libmtmd.1.dylib -> libmtmd.1.1.1.dylib
+lrwxr-xr-x  0 runner staff        0 Dec 11 08:19 libmtmd.dylib -> libmtmd.1.dylib
+-rw-r--r--  0 runner staff     1075 Dec 11 08:19 CPP_HTTPLIB_LICENSE
+-rw-r--r--  0 runner staff    11345 Dec 11 08:19 DLPACK_LICENSE
+-rw-r--r--  0 runner staff     1431 Dec 11 08:19 FMT_LICENSE
+-rw-r--r--  0 runner staff   163159 Dec 11 08:19 GO_LICENSE
+-rw-r--r--  0 runner staff     1078 Dec 11 08:19 LLAMA_CPP_LICENSE
+-rw-r--r--  0 runner staff     7257 Dec 11 08:19 LLAMA_CPP_VENDORS_LICENSE
+-rw-r--r--  0 runner staff     1067 Dec 11 08:19 MLX_C_LICENSE
+-rw-r--r--  0 runner staff     1066 Dec 11 08:19 MLX_LICENSE
+-rw-r--r--  0 runner staff     1414 Dec 11 08:19 PICOJSON_LICENSE
+-rw-r--r--  0 runner staff    11357 Dec 11 08:19 XGRAMMAR_LICENSE
+-rw-r--r--  0 runner staff       54 Dec 11 08:19 XGRAMMAR_NOTICE
+drwxr-xr-x  0 runner staff        0 Dec 11 08:22 mlx_metal_v3/
+-rwxr-xr-x  0 runner staff 50584816 Dec 11 08:22 mlx_metal_v3/libmlx.dylib
+-rw-r--r--  0 runner staff 154266368 Dec 11 08:19 mlx_metal_v3/mlx.metallib
+-rwxr-xr-x  0 runner staff   2086432 Dec 11 08:22 mlx_metal_v3/libmlxc.dylib
+-rwxr-xr-x  0 runner staff   5192592 Dec 11 08:22 mlx_metal_v3/libollama_xgrammar.dylib
+drwxr-xr-x  0 runner staff         0 Dec 11 08:22 mlx_metal_v4/
+-rwxr-xr-x  0 runner staff   2520240 Dec 11 08:22 mlx_metal_v4/libjaccl.dylib
+-rwxr-xr-x  0 runner staff  22062544 Dec 11 08:22 mlx_metal_v4/libmlx.dylib
+-rw-r--r--  0 runner staff 227255584 Dec 11 08:19 mlx_metal_v4/mlx.metallib
+-rwxr-xr-x  0 runner staff   1037744 Dec 11 08:22 mlx_metal_v4/libmlxc.dylib
+-rwxr-xr-x  0 runner staff   2489552 Dec 11 08:22 mlx_metal_v4/libollama_xgrammar.dylib

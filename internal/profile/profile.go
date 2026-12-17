@@ -52,8 +52,12 @@ func hasCap(m config.Model, c string) bool {
 // ResolveHelper finds the catalog model a helper names. An empty Model picks
 // the provider's preferred image model: kimi-k3 on Ollama Cloud (else the
 // first model reporting vision, by ID), Qwen3-VL on Bedrock. Retired rows are
-// never picked; "local" never resolves before phase D.
+// never picked. "local" picks a model on this machine that passed the image
+// check (the helper role): the named one, else the smallest.
 func ResolveHelper(h config.Helper, catalog []config.Model) (config.Model, bool) {
+	if h.Provider == config.HelperLocal {
+		return resolveLocalHelper(h, catalog)
+	}
 	var cands []config.Model
 	for _, m := range catalog {
 		if m.Retired || m.Provider != h.Provider {
@@ -91,6 +95,26 @@ func ResolveHelper(h config.Helper, catalog []config.Model) (config.Model, bool)
 		}
 	}
 	return config.Model{}, false
+}
+
+func resolveLocalHelper(h config.Helper, catalog []config.Model) (config.Model, bool) {
+	var best config.Model
+	found := false
+	for _, m := range catalog {
+		if m.Provider != config.ProviderOllamaLocal || !m.LocalChecked || m.Missing || !m.HasLocalRole("helper") {
+			continue
+		}
+		if h.Model != "" {
+			if m.ID == h.Model {
+				return m, true
+			}
+			continue
+		}
+		if !found || m.LocalSize < best.LocalSize || (m.LocalSize == best.LocalSize && m.ID < best.ID) {
+			best, found = m, true
+		}
+	}
+	return best, found
 }
 
 // Effective is a profile as it applies to one session model.

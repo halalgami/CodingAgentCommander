@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { jobLines, leavesChips, validate, blankProfile, duplicateOf } from "./profile-view.js";
+import { jobLines, leavesChips, validate, blankProfile, duplicateOf, helperModelsFor } from "./profile-view.js";
 
 const base = { imageText: "mac", pdf: "mac", helperOnlyLowText: true, reasoning: "off", awsGuard: true, overrides: [] };
 const OLLAMA = { ...base, id: "ollama-first", name: "Ollama Cloud first", imageHelper: { provider: "ollama-cloud", model: "" }, search: "ollama" };
@@ -67,4 +67,28 @@ test("blank and duplicate", () => {
   assert.equal(d.name, "AWS only copy");
   assert.equal(d.search, "agentcore");
   assert.notEqual(d.imageHelper, AWS.imageHelper, "deep copy");
+});
+
+test("a local helper reads as on this Mac, and as needing setup only when no model passed", () => {
+  const p = { ...base, imageHelper: { provider: "local", model: "" } };
+  assert.match(jobLines(p, []).join("\n"), /a model on this Mac \(needs setup\)/);
+  const cat = [{ id: "local-eyes:4b", label: "eyes:4b", provider: "ollama-local", localRoles: ["helper"], localChecked: true }];
+  const text = jobLines(p, cat).join("\n");
+  assert.match(text, /a model on this Mac/);
+  assert.doesNotMatch(text, /needs setup/);
+  assert.deepEqual(leavesChips(p), []);
+});
+
+test("helperModelsFor lists only checked local helpers for 'This Mac'", () => {
+  const cat = [
+    { id: "local-eyes", provider: "ollama-local", localRoles: ["helper"], localChecked: true },
+    { id: "local-talk", provider: "ollama-local", localRoles: ["session"], localChecked: true },
+    { id: "local-new", provider: "ollama-local", localRoles: ["helper"], localChecked: false },
+    { id: "local-gone", provider: "ollama-local", localRoles: ["helper"], localChecked: true, missing: true },
+    { id: "ollama-kimi", provider: "ollama-cloud", capabilities: ["vision"] },
+    { id: "ollama-glm", provider: "ollama-cloud", capabilities: [] },
+  ];
+  assert.deepEqual(helperModelsFor("local", cat).map((m) => m.id), ["local-eyes"]);
+  assert.deepEqual(helperModelsFor("ollama-cloud", cat).map((m) => m.id), ["ollama-kimi"]);
+  assert.deepEqual(helperModelsFor("", cat), []);
 });

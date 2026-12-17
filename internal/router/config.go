@@ -39,6 +39,34 @@ type llmParams struct {
 	// meaningful value: a plain bool with omitempty would be dropped, which is
 	// exactly the failure this field exists to prevent.
 	Think *bool `yaml:"think,omitempty"`
+	// Ollama on this machine only: the context chosen at install (Ollama's own
+	// default silently truncates), how long the model stays loaded, and a
+	// request timeout long enough for a cold load.
+	NumCtx    int    `yaml:"num_ctx,omitempty"`
+	KeepAlive string `yaml:"keep_alive,omitempty"`
+	Timeout   int    `yaml:"timeout,omitempty"`
+}
+
+// LocalKeepAlive and LocalTimeout are the same for every local entry, so a
+// role change never changes the yaml (and never restarts the shared proxy).
+const (
+	LocalKeepAlive = "15m"
+	LocalTimeout   = 600
+)
+
+// ollamaCloudKeyEnv is the name the Ollama Cloud key goes by inside the
+// proxy. Not OLLAMA_API_KEY: LiteLLM's ollama paths read that env on their
+// own for any request that has no key (main.py ollama_chat, and the startup
+// /api/show lookup), which would send the cloud key to a local server.
+const ollamaCloudKeyEnv = "COMMANDER_OLLAMA_CLOUD_KEY"
+
+// ProxyEnvName is the env var name a keychain ref is given in the proxy
+// process. Only the Ollama Cloud key is renamed (see ollamaCloudKeyEnv).
+func ProxyEnvName(ref string) string {
+	if ref == config.OllamaKeyEnv {
+		return ollamaCloudKeyEnv
+	}
+	return ref
 }
 
 // Options carries runtime-dependent bits GenerateConfig can't derive from the
@@ -110,17 +138,41 @@ const OllamaAPIBaseEnv = "OLLAMA_API_BASE"
 // needs a host that answers, and requests still use each model's own api_base.
 // An OLLAMA_API_BASE already in Commander's environment is left alone, since
 // the proxy env is appended after it and would otherwise override it.
+//
+// Local models (ollama-local): the lookup posts every model's NAME to this
+// base, so whenever a local model exists the local base wins: local names
+// never go to ollama.com, and no key goes along (see ollamaCloudKeyEnv). The
+// choice never depends on whether the runtime is running: this env is part of
+// the proxy's config hash, and a value that followed it would restart the
+// shared proxy whenever Ollama started or stopped. A refused loopback
+// connection is immediate on macOS (the 4 s cost above was Windows).
 func ModelInfoEnv(models []config.Model) []string {
 	if os.Getenv(OllamaAPIBaseEnv) != "" {
 		return nil
 	}
+	var local string
 	for _, m := range models {
+		if m.Provider == config.ProviderOllamaLocal && m.APIBase != "" {
+			local = m.APIBase
+			break
+		}
+	}
+	if local != "" {
+		return []string{OllamaAPIBaseEnv + "=" + local}
+	}
+	for _, m := range models {
+		if m.Provider == config.ProviderOllamaLocal {
+			continue
+		}
 		if !m.IsRouted() || m.APIBase == "" {
 			continue
 		}
 		if strings.HasPrefix(m.Upstream, "ollama_chat/") || strings.HasPrefix(m.Upstream, "ollama/") {
 			return []string{OllamaAPIBaseEnv + "=" + m.APIBase}
 		}
+	}
+	if local != "" {
+		return []string{OllamaAPIBaseEnv + "=" + local}
 	}
 	return nil
 }
@@ -644,9 +696,21 @@ func GenerateConfig(models []config.Model, masterKey string, opts Options) ([]by
 			if opts.AWSSessionToken {
 				p.AWSSessionToken = "os.environ/" + config.AWSSessionTokenEnv
 			}
+		} else if m.Provider == config.ProviderOllamaLocal {
+			// A literal, non-secret key: with none, LiteLLM's ollama_chat
+			// falls back to env keys (D-E8). Base resolved from the runtime.
+			off := false
+			p.APIBase = m.APIBase
+			p.APIKey = config.LocalAPIKey
+			p.Think = &off
+			p.NumCtx = m.NumCtx
+			p.KeepAlive = LocalKeepAlive
+			p.Timeout = LocalTimeout
 		} else {
 			p.APIBase = m.APIBase
-			p.APIKey = "os.environ/" + m.KeyEnv
+			if m.KeyEnv != "" {
+				p.APIKey = "os.environ/" + ProxyEnvName(m.KeyEnv)
+			}
 			if m.Provider == config.ProviderOllama {
 				// Ollama enables thinking by default, and LiteLLM's ollama_chat
 				// only sends a `think` field when reasoning_effort is present —

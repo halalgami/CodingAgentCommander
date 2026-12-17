@@ -2,6 +2,7 @@
   // Inbox (rooms spec §10.5): other machines' messages that no session here
   // has taken. Every way into a session goes through a human click here.
   import { app } from "../stores.svelte.js";
+  import { localStartKind } from "../local-start.js";
   import { rooms, act } from "./rooms.svelte.js";
   import { inboxActions, authorLine } from "./rooms.js";
   import * as App from "../../../wailsjs/go/main/App.js";
@@ -37,6 +38,8 @@
   async function launch() {
     if (!start?.prompt.trim()) return;
     const s = await act("StartFromMessage", start.room, start.ref, start.model, start.prompt);
+    const kind = localStartKind(rooms.error);
+    if (kind) { rooms.error = ""; app.localStart = { kind, retry: launch }; return; }
     if (s && !rooms.error) { start = null; if (s.windowID) app.sessionKey = s.windowID; }
   }
   function keyDialog(e) { if (e.key === "Escape") { e.stopPropagation(); closeStart(); } }

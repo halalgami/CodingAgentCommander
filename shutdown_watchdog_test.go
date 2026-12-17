@@ -144,3 +144,16 @@ func TestShutdownStepsRunRoomsLast(t *testing.T) {
 		}
 	}
 }
+
+// Commander's own Ollama child stops at quit, right after the proxy that
+// talks to it, and before rooms (Phase D).
+func TestShutdownStopsLocalOllamaAfterRouter(t *testing.T) {
+	pos := map[string]int{}
+	for i, n := range shutdownStepOrder() {
+		pos[n] = i
+	}
+	lo, ok := pos["local ollama"]
+	if !ok || lo != pos["router"]+1 || lo > pos["rooms"] {
+		t.Fatalf("order = %v", shutdownStepOrder())
+	}
+}

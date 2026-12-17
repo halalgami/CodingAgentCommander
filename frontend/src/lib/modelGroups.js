@@ -15,7 +15,15 @@ const LABELS = {
   "ollama-cloud": "Ollama Cloud",
   bedrock: "AWS Bedrock",
   "opencode-go": "OpenCode Zen/Go",
+  "ollama-local": "Ollama · this Mac",
 };
+
+// launchableModels drops models that can't start a session: Go marks a model
+// on this machine launchable only once it passed the session check. Every
+// picker (launch, swap, palette, rooms, doc helper) reads the filtered list.
+export function launchableModels(list) {
+  return (Array.isArray(list) ? list : []).filter((m) => m && m.launchable !== false);
+}
 
 export function providerDisplayLabel(provider) {
   return LABELS[provider] ?? provider;

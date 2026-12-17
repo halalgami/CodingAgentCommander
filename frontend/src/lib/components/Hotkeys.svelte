@@ -7,7 +7,7 @@
   import { toggleHome, setMode } from "../dashboard/dash.svelte.js";
   import { app } from "../stores.svelte.js";
   import { togglePanel } from "../rooms/rooms.svelte.js";
-  import { openLibrary, closeLibrary } from "../docview.svelte.js";
+  import { openLibrary, closeLibrary, toggleList, toggleHelper } from "../docview.svelte.js";
   import { listProjects } from "../history.js";
   import { pickDocRoot } from "../docs.js";
 
@@ -20,6 +20,12 @@
   }
 
   function onkey(e) {
+    // Documents drawer: ⌘\ toggles the list (matched on the key's position,
+    // because on many layouts "\" needs Option), ⌘⇧H the helper.
+    if (e.metaKey && !e.ctrlKey && app.drawer === "docs") {
+      if (e.code === "Backslash" || (e.key === "\\" && !e.altKey)) { e.preventDefault(); e.stopPropagation(); toggleList(); return; }
+      if (e.shiftKey && !e.altKey && (e.key === "h" || e.key === "H")) { e.preventDefault(); e.stopPropagation(); toggleHelper(); return; }
+    }
     if (!e.metaKey || e.altKey || e.ctrlKey) return;
     // ⌘⇧R: the room panel for the selected session's project (rooms UX §13).
     if (e.shiftKey && (e.key === "r" || e.key === "R")) { e.preventDefault(); e.stopPropagation(); togglePanel(app.stats[app.sessionKey.split(":")[0]]?.cwd); return; }

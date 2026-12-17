@@ -187,3 +187,18 @@ func TestRoutedEnvContextTokens(t *testing.T) {
 		t.Errorf("unknown-limit window = %q, want the 128000 default", got)
 	}
 }
+
+func TestRoutedEnvLocal(t *testing.T) {
+	m := config.Model{ID: "local-q", Provider: config.ProviderOllamaLocal, Upstream: "ollama_chat/q", NumCtx: 65536, MaxInputTokens: 262144}
+	env, err := RoutedEnv(m, 4000, "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env[EnvMaxContext] != "65536" || env[EnvMaxOutput] != "8192" {
+		t.Fatalf("ctx=%q out=%q", env[EnvMaxContext], env[EnvMaxOutput])
+	}
+	cloud := config.Model{ID: "ollama-q", Provider: config.ProviderOllama, Upstream: "ollama_chat/q"}
+	if env, _ := RoutedEnv(cloud, 4000, "k"); env[EnvMaxOutput] != "" {
+		t.Fatalf("cloud got max output %q", env[EnvMaxOutput])
+	}
+}

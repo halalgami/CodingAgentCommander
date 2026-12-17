@@ -39,6 +39,9 @@
   import { openDoc, openDocsList } from "./lib/docview.svelte.js";
   import LaunchConfirmModal from "./lib/components/LaunchConfirmModal.svelte";
   import RetiredWarnModal from "./lib/components/RetiredWarnModal.svelte";
+  import LocalStartModal from "./lib/components/LocalStartModal.svelte";
+  import LocalOllamaInstall from "./lib/components/LocalOllamaInstall.svelte";
+  import LocalModelModal from "./lib/components/LocalModelModal.svelte";
   import ChatLogView from "./lib/components/ChatLogView.svelte";
   import PreflightModal from "./lib/components/PreflightModal.svelte";
   import AboutModal from "./lib/components/AboutModal.svelte";
@@ -59,6 +62,8 @@
     EventsOn("models:updated", () => reloadModels());
     EventsOn("app:error", (msg) => toast(msg, "error"));
     EventsOn("capability:notice", (n) => capabilityNotice(n));
+    EventsOn("local:loading", (label) => { app.localLoading = `Loading ${label} into memory…`; });
+    EventsOn("local:loaded", () => { app.localLoading = ""; });
     setNewRoomHandler((r) => toast(`${r.name} room is now on this machine.`, "info", { label: "Open", run: () => openPanelFor(r.id, true) }));
     initRooms();
     EventsOn("session:autocont-gaveup", (e) => toast(gaveUpText(e)));
@@ -209,6 +214,9 @@
   <CommandPalette />
   <LaunchConfirmModal />
   <RetiredWarnModal />
+  <LocalStartModal />
+  <LocalOllamaInstall />
+  <LocalModelModal />
   <ChatLogView />
   <PreflightModal />
   <AboutModal />

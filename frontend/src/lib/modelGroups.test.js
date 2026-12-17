@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { groupByProvider, providerDisplayLabel, stripProviderPrefix } from "./modelGroups.js";
+import { groupByProvider, providerDisplayLabel, stripProviderPrefix, launchableModels } from "./modelGroups.js";
 
 const M = (id, provider, label) => ({ id, provider, label: label ?? id });
 
@@ -152,4 +152,14 @@ test("every group collapsed: all collapsed, counts intact", () => {
   );
   assert.deepEqual(got.map((g) => g.collapsed), [true, true]);
   assert.deepEqual(got.map((g) => g.count), [2, 1]);
+});
+
+test("launchableModels hides local models that haven't passed the session check", () => {
+  const list = [{ id: "a" }, { id: "b", launchable: true }, { id: "c", launchable: false }];
+  assert.deepEqual(launchableModels(list).map((m) => m.id), ["a", "b"]);
+  assert.deepEqual(launchableModels(null), []);
+});
+
+test("ollama-local has a display label", () => {
+  assert.equal(providerDisplayLabel("ollama-local"), "Ollama · this Mac");
 });

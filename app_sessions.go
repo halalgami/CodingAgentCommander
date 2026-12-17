@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,17 +121,30 @@ type SessionStats struct {
 	Listening string `json:"listening,omitempty"`
 }
 
-// reconcileWindows lists the live tmux windows (helper so startup reconciles
-// before the frontend's first ListSessions call).
-func (a *App) reconcileWindows() []tmux.WindowState {
-	ws, _ := a.host.List(a.cfg.TmuxSession)
-	return ws
+// adoptSurvivingWindows reconciles the windows surviving from a prior run, before
+// the frontend's first ListSessions call. If
+// tmux cannot be listed it does nothing: reconciling an empty list would prune
+// every window's saved state, and the first successful poll adopts them.
+func (a *App) adoptSurvivingWindows() {
+	ws, err := a.host.List(a.cfg.TmuxSession)
+	if err != nil {
+		log.Printf("startup: not adopting windows: %v", err)
+		return
+	}
+	a.reconcile(ws)
 }
 
 // startSession creates a session window for model m in folder, running claude
 // with extraArgs (nil = fresh; []string{"--resume", id} = resume), records it in
 // the registry, and sets a.current. Native vs routed env handled here.
 func (a *App) startSession(folder string, m config.Model, extraArgs []string, profileID string) (SessionInfo, error) {
+	// Backstop for every entry (launch, resume, swap, rooms).
+	if err := refuseUnlaunchable(m); err != nil {
+		return SessionInfo{}, err
+	}
+	if err := a.ensureLocal(m); err != nil {
+		return SessionInfo{}, err
+	}
 	var env map[string]string
 	var err error
 	if m.IsRouted() {
@@ -237,6 +252,10 @@ func (a *App) launchWith(folder, modelID string, remoteControl, skipCheck bool, 
 		a.reportError(err.Error())
 		return SessionInfo{}, err
 	}
+	if err := refuseUnlaunchable(m); err != nil {
+		a.reportError(err.Error())
+		return SessionInfo{}, err
+	}
 	if remoteControl {
 		if m.IsRouted() {
 			err := fmt.Errorf("remote control needs a native Anthropic session")
@@ -248,6 +267,14 @@ func (a *App) launchWith(folder, modelID string, remoteControl, skipCheck bool, 
 			name = m.ID
 		}
 		extra = append(extra, "--remote-control", name)
+	}
+	// The profile's local image helper loads alongside the session model.
+	if m.Provider == config.ProviderOllamaLocal {
+		pid := profileID
+		if pid == "" {
+			pid = a.LaunchProfile(folder, false)
+		}
+		a.warmProfileHelper(m, pid)
 	}
 	warning, err := a.checkRouted(m, skipCheck)
 	if err != nil {
@@ -312,8 +339,21 @@ func (a *App) ListSessions() []SessionInfo {
 	if err != nil {
 		// Not "every window is gone": reconciling an empty list here would
 		// prune winstate and wipe the user's sidebar arrangement on one
-		// transient failure. Skip this tick; the next poll retries.
-		return nil
+		// transient failure. Skip this tick and keep showing the last list;
+		// the next poll retries.
+		unreachable := errors.Is(err, tmux.ErrServerUnreachable)
+		a.mu.Lock()
+		last := append([]SessionInfo(nil), a.lastSessions...)
+		first := unreachable && !a.tmuxDown
+		if unreachable {
+			a.tmuxDown = true
+		}
+		a.mu.Unlock()
+		if first {
+			a.reportError("Can't reach tmux: its server is still running but its socket was removed, and reconnecting failed. " +
+				"Your sessions are still running; Commander keeps retrying.")
+		}
+		return last
 	}
 	a.reconcile(ws)
 	var out []SessionInfo
@@ -325,6 +365,7 @@ func (a *App) ListSessions() []SessionInfo {
 		}
 		out = append(out, si)
 	}
+	a.lastSessions, a.tmuxDown = out, false
 	a.mu.Unlock()
 	return out
 }
@@ -344,6 +385,7 @@ func (a *App) reconcile(ws []tmux.WindowState) {
 	for _, w := range ws {
 		live = append(live, w.ID)
 	}
+	a.repairLostRecords(ws)
 	if _, err := a.windows.Prune(live); err != nil {
 		a.reportError(fmt.Sprintf("could not prune window state: %v", err))
 	}
@@ -560,6 +602,14 @@ func (a *App) SwapModel(windowID, newModelID string, skipCheck bool) (SessionInf
 		a.reportError(err.Error())
 		return SessionInfo{}, err
 	}
+	// Before anything is killed.
+	if err := refuseUnlaunchable(m); err != nil {
+		a.reportError(err.Error())
+		return SessionInfo{}, err
+	}
+	if err := a.ensureLocal(m); err != nil {
+		return SessionInfo{}, err
+	}
 	a.mu.Lock()
 	old := a.sessions[windowID]
 	if old == nil {
@@ -658,4 +708,61 @@ func (a *App) SwapModel(windowID, newModelID string, skipCheck bool) (SessionInf
 	}
 	info.Warning = warning
 	return info, nil
+}
+
+// configureHost gives the tmux host a file to remember its server in, beside
+// windows.json, so a Commander started while the socket is missing can still
+// reconnect (see internal/tmux/server.go).
+func (a *App) configureHost() {
+	if eh, ok := a.host.(*tmux.ExecHost); ok {
+		eh.SetStateFile(filepath.Join(a.stateDir(), "tmux-server.json"))
+	}
+}
+
+// windowOriginReader is implemented by hosts that can read a window's launch
+// facts from its own process (tmux.ExecHost on macOS/Linux).
+type windowOriginReader interface {
+	WindowOrigin(windowID string) (tmux.Origin, bool)
+}
+
+// repairLostRecords re-identifies live windows that are new to the registry
+// and have no saved record, from their own processes, and saves what it finds.
+// The 2026-12-16 prune erased every record while the windows kept running;
+// without this they come back with no session id (no transcript, no stats)
+// and no tag (auto-continue cannot find them). Runs outside a.mu: it execs.
+func (a *App) repairLostRecords(ws []tmux.WindowState) {
+	or, ok := a.host.(windowOriginReader)
+	if !ok {
+		return
+	}
+	a.mu.Lock()
+	var todo []string
+	for _, w := range ws {
+		if _, known := a.sessions[w.ID]; !known {
+			todo = append(todo, w.ID)
+		}
+	}
+	models := append([]config.Model(nil), a.cfg.Models...)
+	a.mu.Unlock()
+	for _, id := range todo {
+		if r, ok := a.windows.Get(id); ok && (r.SessionID != "" || r.Tag != "") {
+			continue // a saved record wins over what the process says
+		}
+		o, ok := or.WindowOrigin(id)
+		if !ok {
+			continue
+		}
+		_ = a.windows.Update(id, func(r *winstate.Record) {
+			if r.SessionID != "" || r.Tag != "" {
+				return // a launch saved its record while we read the pane
+			}
+			r.SessionID, r.Tag = o.SessionID, o.Tag
+			for _, m := range models {
+				if m.ID == o.Model {
+					r.Model, r.Provider = m.ID, m.Provider
+					break
+				}
+			}
+		})
+	}
 }

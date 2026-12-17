@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/halalgami/CodingAgentCommander/internal/capability"
@@ -28,6 +29,10 @@ type ProfileSummaryView struct {
 	Lines    []string `json:"lines"`
 	Mismatch string   `json:"mismatch"`
 	Native   bool     `json:"native"` // native Claude model: profiles don't apply
+	// Ollama on this machine: when a local session model and a local helper
+	// won't fit in memory together, and the one-request-at-a-time note.
+	MemoryWarning  string `json:"memoryWarning"`
+	LocalQueueNote string `json:"localQueueNote"`
 }
 
 // HelperStatusView is one row of the Helpers list.
@@ -212,7 +217,35 @@ func (a *App) ProfileSummary(profileID, modelID string) ProfileSummaryView {
 		return ProfileSummaryView{Lines: []string{}, Native: true}
 	}
 	e := profile.Effect(profile.Resolve(cfg, profileID), m, cfg.Models)
-	return ProfileSummaryView{Lines: profile.Summary(e), Mismatch: profile.Mismatch(e)}
+	v := ProfileSummaryView{Lines: profile.Summary(e), Mismatch: profile.Mismatch(e)}
+	if m.Provider == config.ProviderOllamaLocal {
+		v.LocalQueueNote, v.MemoryWarning = a.localNotes(m, e.Helper)
+	}
+	return v
+}
+
+// localNotes: the one-request-at-a-time note for a local session model, and
+// the memory warning when its local helper won't fit alongside it. Cached
+// runtime state and config only.
+func (a *App) localNotes(m config.Model, helper *config.Model) (queue, memory string) {
+	rt := a.localRT()
+	queue = "Runs one request at a time on this Mac: subagents and the image helper wait their turn."
+	if n, err := strconv.Atoi(strings.TrimSpace(rt.Getenv("OLLAMA_NUM_PARALLEL"))); err == nil && n > 1 && !rt.Cached().Managed {
+		queue = fmt.Sprintf("The memory estimate assumes Ollama answers one request at a time; this Mac is set to %d (OLLAMA_NUM_PARALLEL), which needs more memory.", n)
+	}
+	if helper == nil || helper.Provider != config.ProviderOllamaLocal {
+		return queue, ""
+	}
+	need := func(x config.Model) int64 { return x.LocalSize + x.LocalKVPerToken*int64(x.NumCtx) }
+	total := need(m) + need(*helper) + 2<<30 // shared overhead + the helper's projector
+	budget := a.localBudget()
+	if budget <= 0 || total <= budget {
+		return queue, ""
+	}
+	gb := func(n int64) string { return strconv.FormatFloat(float64(n)/1e9, 'f', 1, 64) }
+	memory = fmt.Sprintf("%s and %s together need %s GB; this Mac allows about %s GB for models. Expect slowdowns or failed requests.",
+		m.Label, helper.Label, gb(total), gb(budget))
+	return queue, memory
 }
 
 // HelperStatus reports what each helper needs, from local state only: stored
@@ -253,6 +286,33 @@ func (a *App) HelperStatus() []HelperStatusView {
 	default:
 		out = append(out, HelperStatusView{Name: "AgentCore search", State: "ready", Detail: "Region " + region + "; needs the bedrock-agentcore:InvokeWebSearch permission."})
 	}
-	out = append(out, HelperStatusView{Name: "Local models", State: "needs-setup", Detail: "Coming with local models (phase D)."})
+	out = append(out, a.localHelperStatus(cfg))
 	return out
+}
+
+// localHelperStatus is the "Local models" row, from cached runtime state and
+// config only (no probe).
+func (a *App) localHelperStatus(cfg config.Config) HelperStatusView {
+	const name = "Local models"
+	rt := a.localRT()
+	switch rt.Platform() {
+	case "intel":
+		return HelperStatusView{Name: name, State: "unavailable", Detail: "Needs an Apple Silicon Mac."}
+	}
+	st := rt.Cached()
+	if st.TooOld {
+		return HelperStatusView{Name: name, State: "unavailable", Detail: "Ollama " + st.Version + " is too old; update it."}
+	}
+	h, ok := profile.ResolveHelper(config.Helper{Provider: config.HelperLocal}, cfg.Models)
+	if !ok {
+		return HelperStatusView{Name: name, State: "needs-setup", Detail: "Add a model on this Mac that passes the image test (Capabilities → Models on this Mac)."}
+	}
+	if !st.Found && !rt.HasInstall() {
+		return HelperStatusView{Name: name, State: "needs-setup", Detail: "Install Ollama (Providers → Ollama · this Mac)."}
+	}
+	if st.Platform != "" && !st.Found {
+		// Known stopped (the last probe found nothing); never probes here.
+		return HelperStatusView{Name: name, State: "stopped", Detail: "Uses " + h.Label + " on this Mac. Ollama isn't running: it starts when a session needs it."}
+	}
+	return HelperStatusView{Name: name, State: "ready", Detail: "Uses " + h.Label + " on this Mac."}
 }

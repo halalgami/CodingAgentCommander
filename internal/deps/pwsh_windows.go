@@ -5,8 +5,6 @@ package deps
 import (
 	"archive/zip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -127,70 +125,21 @@ func InstallPwsh(ctx context.Context, onLine func(string)) error {
 	return nil
 }
 
-// downloadVerified streams url to dst, hashing as it goes, and fails if the
-// digest does not match want. The hash is computed on the bytes actually written
-// rather than by re-reading the file, so a disk that lies about a write cannot
-// pass the check.
+// pwshMaxDownload bounds the PowerShell zip (about 106 MB today): the hash is
+// pinned, the size isn't, so this is a cap rather than an exact figure.
+const pwshMaxDownload = 256 << 20
+
+// downloadVerified fetches the pinned zip through the shared DownloadVerified,
+// logging a progress line every 10 MiB: the UI renders each line into a
+// scrolling log, so per-chunk updates would only flood the event bus.
 func downloadVerified(ctx context.Context, url, dst, want string, emit func(string, ...any)) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("download %s: %w", url, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: HTTP %s", url, resp.Status)
-	}
-
-	f, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	sum := sha256.New()
-	pr := &progressReader{r: resp.Body, total: resp.ContentLength, emit: emit}
-	if _, err := io.Copy(io.MultiWriter(f, sum), pr); err != nil {
-		return fmt.Errorf("download %s: %w", url, err)
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if got := hex.EncodeToString(sum.Sum(nil)); !strings.EqualFold(got, want) {
-		return fmt.Errorf("checksum mismatch for %s: got %s, expected %s", filepath.Base(dst), got, want)
-	}
-	emit("checksum ok (sha256 %s)", want)
-	return nil
-}
-
-// progressReader emits a progress line every 10 MB. Deliberately coarse: the
-// UI renders each line into a scrolling log, and a per-chunk update would flood
-// the event bus for no extra information over a 106 MB download.
-type progressReader struct {
-	r        io.Reader
-	total    int64
-	read     int64
-	reported int64
-	emit     func(string, ...any)
-}
-
-const progressStep = 10 << 20
-
-func (p *progressReader) Read(b []byte) (int, error) {
-	n, err := p.r.Read(b)
-	p.read += int64(n)
-	if p.read-p.reported >= progressStep {
-		p.reported = p.read
-		if p.total > 0 {
-			p.emit("  %d/%d MiB", p.read>>20, p.total>>20)
-		} else {
-			p.emit("  %d MiB", p.read>>20)
+	var reported int64
+	return DownloadVerified(ctx, http.DefaultClient, url, dst, want, pwshMaxDownload, func(done, _ int64) {
+		if done-reported >= 10<<20 {
+			reported = done
+			emit("  %d MiB", done>>20)
 		}
-	}
-	return n, err
+	}, emit)
 }
 
 // unzipTo extracts src into dir, creating it. Entry names are checked against

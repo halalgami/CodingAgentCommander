@@ -13,7 +13,9 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -26,6 +28,7 @@ import (
 	gast "github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 	"golang.org/x/net/html"
 )
 
@@ -48,6 +51,22 @@ type DocRender struct {
 	Kind  string    `json:"kind"` // "markdown" | "text"
 	Lang  string    `json:"lang"` // chroma lexer name, "" for markdown
 	Links []DocLink `json:"links"`
+	// Headings are h1–h3 in document order, markdown only. Each carries the
+	// id Go put on its tag (h-1, h-2, …): the ONLY ids the sanitizer lets
+	// through, so the contents panel can target them and author content can't.
+	Headings []DocHeading `json:"headings"`
+	// ContentsHTML is a trusted <nav> of "#h-n" links, built here AFTER
+	// sanitizing so author content never gains an href. "" below 3 headings.
+	// The frontend shows it inside the frame under <base href="about:srcdoc">,
+	// which keeps the jump in the document (Phase D Task 1, D-E11).
+	ContentsHTML string `json:"contentsHtml"`
+}
+
+// DocHeading is one entry of a document's contents.
+type DocHeading struct {
+	Level int    `json:"level"`
+	Text  string `json:"text"`
+	ID    string `json:"id"`
 }
 
 var (
@@ -130,6 +149,11 @@ func docSanitizer() *bluemonday.Policy {
 		// allows href, so the anchor stays inert.
 		p.AllowNoAttrs().OnElements("a")
 		p.AllowAttrs("align").Matching(bluemonday.Paragraph).OnElements("th", "td")
+		// Heading ids, exactly the shape markHeadings generates. Goldmark's
+		// attribute syntax is not enabled and raw HTML is not rendered, so
+		// author content can't produce an id; the exact pattern means a
+		// sanitizer-level bypass couldn't either.
+		p.AllowAttrs("id").Matching(docHeadingID).OnElements("h1", "h2", "h3")
 		policy = p
 	})
 	return policy
@@ -180,6 +204,7 @@ func renderDoc(rel, src string) DocRender {
 	if docMarkdownExt[strings.ToLower(filepath.Ext(rel))] {
 		source := []byte(src)
 		doc := docMarkdown().Parser().Parse(text.NewReader(source))
+		headings := markHeadings(doc, source)
 		var raw bytes.Buffer
 		if err := docMarkdown().Renderer().Render(&raw, source, doc); err != nil {
 			// goldmark only errors on a writer failure, which a bytes.Buffer
@@ -187,10 +212,12 @@ func renderDoc(rel, src string) DocRender {
 			return renderAsText(rel, src)
 		}
 		return DocRender{
-			HTML:  docSanitizer().Sanitize(raw.String()),
-			CSS:   docChromaCSS(),
-			Kind:  "markdown",
-			Links: extractLinks(doc, source),
+			HTML:         docSanitizer().Sanitize(raw.String()),
+			CSS:          docChromaCSS(),
+			Kind:         "markdown",
+			Links:        extractLinks(doc, source),
+			Headings:     headings,
+			ContentsHTML: contentsHTML(headings),
 		}
 	}
 	return renderAsText(rel, src)
@@ -237,6 +264,65 @@ func renderAsText(rel, src string) DocRender {
 // long comment on renderDoc). Hrefs are returned verbatim, including a
 // javascript: one — the frontend's classifier is what decides such a link is
 // inert, and hiding it here would hide it from the classifier's tests too.
+var docHeadingID = regexp.MustCompile(`^h-[0-9]{1,5}$`)
+
+// markHeadings gives h1–h3 the ids h-1, h-2, … in document order, before the
+// renderer runs, and returns them with their plain text.
+func markHeadings(doc gast.Node, source []byte) []DocHeading {
+	var out []DocHeading
+	_ = gast.Walk(doc, func(n gast.Node, entering bool) (gast.WalkStatus, error) {
+		h, ok := n.(*gast.Heading)
+		if !entering || !ok {
+			return gast.WalkContinue, nil
+		}
+		if h.Level <= 3 {
+			id := fmt.Sprintf("h-%d", len(out)+1)
+			h.SetAttributeString("id", []byte(id))
+			out = append(out, DocHeading{Level: h.Level, Text: plainText(h, source), ID: id})
+		}
+		return gast.WalkSkipChildren, nil
+	})
+	return out
+}
+
+// contentsHTML builds the contents nav from Go's own heading list. The only
+// href values are the generated "#h-n" targets; text is escaped.
+func contentsHTML(hs []DocHeading) string {
+	if len(hs) < 3 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(`<nav class="doc-contents" aria-label="Contents"><ol>`)
+	for _, h := range hs {
+		fmt.Fprintf(&b, `<li class="l%d"><a href="#%s">%s</a></li>`, h.Level, h.ID, html.EscapeString(h.Text))
+	}
+	b.WriteString(`</ol></nav>`)
+	return b.String()
+}
+
+// plainText joins a node's text and code-span segments, dropping markup.
+func plainText(n gast.Node, source []byte) string {
+	var b strings.Builder
+	_ = gast.Walk(n, func(c gast.Node, entering bool) (gast.WalkStatus, error) {
+		if !entering {
+			return gast.WalkContinue, nil
+		}
+		if t, ok := c.(*gast.Text); ok {
+			// Raw segment bytes keep markdown escapes ("\<"); unescape them
+			// the way the HTML renderer does.
+			b.Write(util.UnescapePunctuations(t.Segment.Value(source)))
+			if t.SoftLineBreak() || t.HardLineBreak() {
+				b.WriteByte(' ')
+			}
+		}
+		if s, ok := c.(*gast.String); ok {
+			b.Write(s.Value)
+		}
+		return gast.WalkContinue, nil
+	})
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
 func extractLinks(doc gast.Node, source []byte) []DocLink {
 	var links []DocLink
 	_ = gast.Walk(doc, func(n gast.Node, entering bool) (gast.WalkStatus, error) {

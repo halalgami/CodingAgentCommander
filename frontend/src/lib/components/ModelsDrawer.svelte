@@ -200,6 +200,10 @@
           </div>
         {/if}
       {/if}
+      {#if p.type === "ollama-local"}
+        <p class="dim" data-testid="models-local-hint">Models on this Mac are added, tested and removed in Capabilities → Models on this Mac.</p>
+        <button data-testid="models-open-local" onclick={() => { app.drawer = "capabilities"; app.focusLocalModels++; }}>Open Models on this Mac</button>
+      {:else}
       <div class="form">
         {#if p.type === "bedrock"}
           <!-- Which cross-region profiles Discover offers. Geo keeps requests in
@@ -253,6 +257,7 @@
         </details>
         {#if secErr[p.type]}<p class="err">{secErr[p.type]}</p>{/if}
       </div>
+      {/if}
     </section>
   {/each}
 

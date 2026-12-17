@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   DOC_SANDBOX, docSrcdoc, pickDocRoot, docPaletteItems, relDocTime,
   joinDocPath, classifyDocLink, resolveDocRel, sessionTabLists,
+  showContents, docContentsSrcdoc,
 } from "./docs.js";
 
 // The tripwire for the whole design. Rendered markdown comes from cloned
@@ -208,4 +209,30 @@ test("sessionTabLists follows the since-set, falling back to everything when it 
   const none = [{ rel: "a.md", sinceStart: false }, { rel: "b.md", sinceStart: false }];
   assert.equal(sessionTabLists(none, "b.md"), true);
   assert.equal(sessionTabLists(null, "a.md"), false);
+});
+
+test("showContents needs three headings", () => {
+  assert.equal(showContents([]), false);
+  assert.equal(showContents([{}, {}]), false);
+  assert.equal(showContents([{}, {}, {}]), true);
+  assert.equal(showContents(null), false);
+});
+
+test("docContentsSrcdoc adds the srcdoc base and the nav, and keeps the CSP", () => {
+  const plain = docSrcdoc("<h2 id=\"h-1\">A</h2>", "", {});
+  const nav = '<nav class="doc-contents" aria-label="Contents"><ol><li class="l2"><a href="#h-1">A</a></li></ol></nav>';
+  const out = docContentsSrcdoc("<h2 id=\"h-1\">A</h2>", "", {}, nav);
+  const csp = plain.match(/<meta http-equiv="Content-Security-Policy"[^>]*>/)[0];
+  assert.ok(out.includes(csp), "CSP meta unchanged");
+  assert.ok(out.includes('<base href="about:srcdoc">'), "base present");
+  assert.ok(out.indexOf('<base href="about:srcdoc">') < out.indexOf("</head>"), "base in head");
+  assert.ok(out.includes(nav), "nav present");
+  assert.ok(out.includes('<main class="doc-main">'), "body wrapped");
+});
+
+test("docContentsSrcdoc refuses a nav that is not Go's shape", () => {
+  const bad = '<nav class="doc-contents"><a href="https://evil.example">x</a></nav>';
+  const out = docContentsSrcdoc("<p>x</p>", "", {}, bad);
+  assert.ok(!out.includes("evil.example"));
+  assert.ok(!out.includes("<base"), "no base without a valid nav");
 });

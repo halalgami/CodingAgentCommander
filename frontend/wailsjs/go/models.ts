@@ -679,6 +679,51 @@ export namespace live {
 
 }
 
+export namespace localollama {
+	
+	export class State {
+	    found: boolean;
+	    managed: boolean;
+	    installed: boolean;
+	    canInstall: boolean;
+	    updateAvailable: boolean;
+	    tooOld: boolean;
+	    base: string;
+	    version: string;
+	    exposed: string[];
+	    userInstalled: string;
+	    nonLoopbackHost: string;
+	    platform: string;
+	    minVersion: string;
+	    pinVersion: string;
+	    pinSize: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new State(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.found = source["found"];
+	        this.managed = source["managed"];
+	        this.installed = source["installed"];
+	        this.canInstall = source["canInstall"];
+	        this.updateAvailable = source["updateAvailable"];
+	        this.tooOld = source["tooOld"];
+	        this.base = source["base"];
+	        this.version = source["version"];
+	        this.exposed = source["exposed"];
+	        this.userInstalled = source["userInstalled"];
+	        this.nonLoopbackHost = source["nonLoopbackHost"];
+	        this.platform = source["platform"];
+	        this.minVersion = source["minVersion"];
+	        this.pinVersion = source["pinVersion"];
+	        this.pinSize = source["pinSize"];
+	    }
+	}
+
+}
+
 export namespace main {
 	
 	export class AskView {
@@ -899,6 +944,42 @@ export namespace main {
 	        this.version = source["version"];
 	        this.commit = source["commit"];
 	        this.buildDate = source["buildDate"];
+	    }
+	}
+	export class CandidateView {
+	    token: string;
+	    name: string;
+	    source: string;
+	    size: number;
+	    license: string;
+	    downloads: number;
+	    updated: number;
+	    gated: boolean;
+	    vision: boolean;
+	    split: boolean;
+	    installed: boolean;
+	    role: string;
+	    why: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CandidateView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.token = source["token"];
+	        this.name = source["name"];
+	        this.source = source["source"];
+	        this.size = source["size"];
+	        this.license = source["license"];
+	        this.downloads = source["downloads"];
+	        this.updated = source["updated"];
+	        this.gated = source["gated"];
+	        this.vision = source["vision"];
+	        this.split = source["split"];
+	        this.installed = source["installed"];
+	        this.role = source["role"];
+	        this.why = source["why"];
 	    }
 	}
 	export class ClipInfo {
@@ -1138,6 +1219,22 @@ export namespace main {
 	        this.type = source["type"];
 	    }
 	}
+	export class DocHeading {
+	    level: number;
+	    text: string;
+	    id: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DocHeading(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.level = source["level"];
+	        this.text = source["text"];
+	        this.id = source["id"];
+	    }
+	}
 	export class HelperRunning {
 	    id: string;
 	    action: string;
@@ -1256,6 +1353,8 @@ export namespace main {
 	    kind: string;
 	    lang: string;
 	    links: DocLink[];
+	    headings: DocHeading[];
+	    contentsHtml: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new DocRender(source);
@@ -1268,6 +1367,74 @@ export namespace main {
 	        this.kind = source["kind"];
 	        this.lang = source["lang"];
 	        this.links = this.convertValues(source["links"], DocLink);
+	        this.headings = this.convertValues(source["headings"], DocHeading);
+	        this.contentsHtml = source["contentsHtml"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class FitView {
+	    weights: number;
+	    projector: number;
+	    kv: number;
+	    need: number;
+	    budget: number;
+	    diskNeed: number;
+	    diskFree: number;
+	    fits: boolean;
+	    diskOk: boolean;
+	    known: boolean;
+	    platform: string;
+	    contexts: localollama.CtxChoice[];
+	    token: string;
+	    ctx: number;
+	    defaultSession: number;
+	    defaultHelper: number;
+	    size: number;
+	    vision: boolean;
+	    archError: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new FitView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.weights = source["weights"];
+	        this.projector = source["projector"];
+	        this.kv = source["kv"];
+	        this.need = source["need"];
+	        this.budget = source["budget"];
+	        this.diskNeed = source["diskNeed"];
+	        this.diskFree = source["diskFree"];
+	        this.fits = source["fits"];
+	        this.diskOk = source["diskOk"];
+	        this.known = source["known"];
+	        this.platform = source["platform"];
+	        this.contexts = this.convertValues(source["contexts"], localollama.CtxChoice);
+	        this.token = source["token"];
+	        this.ctx = source["ctx"];
+	        this.defaultSession = source["defaultSession"];
+	        this.defaultHelper = source["defaultHelper"];
+	        this.size = source["size"];
+	        this.vision = source["vision"];
+	        this.archError = source["archError"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1394,6 +1561,38 @@ export namespace main {
 		    }
 		    return a;
 		}
+	}
+	export class LocalResultView {
+	    kind: string;
+	    model: string;
+	    ok: boolean;
+	    message: string;
+	    at: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new LocalResultView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.model = source["model"];
+	        this.ok = source["ok"];
+	        this.message = source["message"];
+	        this.at = source["at"];
+	    }
+	}
+	export class LocalSettingsView {
+	    startWithoutAsking: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new LocalSettingsView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.startWithoutAsking = source["startWithoutAsking"];
+	    }
 	}
 	export class SeamScore {
 	    global: number;
@@ -1574,6 +1773,13 @@ export namespace main {
 	    autoContinueReady: boolean;
 	    retired: boolean;
 	    capabilities: string[];
+	    localRoles: string[];
+	    localChecked: boolean;
+	    localFail: string;
+	    numCtx: number;
+	    localSize: number;
+	    localSource: string;
+	    missing: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ModelDetail(source);
@@ -1596,6 +1802,13 @@ export namespace main {
 	        this.autoContinueReady = source["autoContinueReady"];
 	        this.retired = source["retired"];
 	        this.capabilities = source["capabilities"];
+	        this.localRoles = source["localRoles"];
+	        this.localChecked = source["localChecked"];
+	        this.localFail = source["localFail"];
+	        this.numCtx = source["numCtx"];
+	        this.localSize = source["localSize"];
+	        this.localSource = source["localSource"];
+	        this.missing = source["missing"];
 	    }
 	}
 	export class ModelInfo {
@@ -1605,6 +1818,7 @@ export namespace main {
 	    ready: boolean;
 	    default: boolean;
 	    provider: string;
+	    launchable: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ModelInfo(source);
@@ -1618,6 +1832,7 @@ export namespace main {
 	        this.ready = source["ready"];
 	        this.default = source["default"];
 	        this.provider = source["provider"];
+	        this.launchable = source["launchable"];
 	    }
 	}
 	export class ModelInput {
@@ -2303,6 +2518,8 @@ export namespace main {
 	    lines: string[];
 	    mismatch: string;
 	    native: boolean;
+	    memoryWarning: string;
+	    localQueueNote: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ProfileSummaryView(source);
@@ -2313,6 +2530,8 @@ export namespace main {
 	        this.lines = source["lines"];
 	        this.mismatch = source["mismatch"];
 	        this.native = source["native"];
+	        this.memoryWarning = source["memoryWarning"];
+	        this.localQueueNote = source["localQueueNote"];
 	    }
 	}
 	export class ProfileView {
@@ -2592,6 +2811,22 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class QualifyView {
+	    roles: string[];
+	    fail: string;
+	    offerRemove: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new QualifyView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.roles = source["roles"];
+	        this.fail = source["fail"];
+	        this.offerRemove = source["offerRemove"];
+	    }
+	}
 	export class QuotaPoint {
 	    t: string;
 	    u: number;
@@ -2768,6 +3003,28 @@ export namespace main {
 		}
 	}
 	
+	export class RemoveView {
+	    removed: boolean;
+	    needsConfirm: boolean;
+	    profiles: string[];
+	    inUse: number;
+	    freed: number;
+	    error: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RemoveView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.removed = source["removed"];
+	        this.needsConfirm = source["needsConfirm"];
+	        this.profiles = source["profiles"];
+	        this.inUse = source["inUse"];
+	        this.freed = source["freed"];
+	        this.error = source["error"];
+	    }
+	}
 	export class RoomPost {
 	    kind: string;
 	    text: string;
@@ -2921,6 +3178,24 @@ export namespace main {
 		    }
 		    return a;
 		}
+	}
+	export class UpdateView {
+	    available: boolean;
+	    size: number;
+	    token: string;
+	    unknown: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new UpdateView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.available = source["available"];
+	        this.size = source["size"];
+	        this.token = source["token"];
+	        this.unknown = source["unknown"];
+	    }
 	}
 	
 	

@@ -10,6 +10,14 @@ import { test, expect } from "@playwright/test";
 // saved view first (Go removes the call before emitting) and then invokes the
 // handlers the way the Wails runtime would.
 const ROOT = "/Users/me/proj";
+
+// Reading mode folds the list to a rail once a document is open; a row click
+// opens it first, the way a user would.
+async function clickRow(page, rel) {
+  const rail = page.getByTestId("docs-rail-list");
+  if (await rail.count()) await rail.click();
+  await page.getByTestId(`docs-row-${rel}`).click();
+}
 const FILES = {
   "notes.md": { html: "<h1>Notes</h1>" },
   "other.md": { html: "<h1>Other</h1>" },
@@ -217,7 +225,7 @@ test("stale warning when hash differs", async ({ page }) => {
   await stale.getByRole("button", { name: "Regenerate" }).click();
   await expect.poll(async () => (await H(page)).runs).toEqual([[ROOT, "notes.md", "summary", "claude-haiku-5-5", ""]]);
 
-  await page.getByTestId("docs-row-other.md").click();
+  await clickRow(page, "other.md");
   await expect(page.getByTestId("helper-summary")).toContainText("fresh gist");
   await expect(page.getByTestId("helper-stale")).toHaveCount(0);
 });
@@ -228,7 +236,7 @@ test("helper result for another doc is not shown", async ({ page }) => {
   await page.getByTestId("helper-summary-run").click();
   await expect(page.getByTestId("helper-summary-spinner")).toBeVisible();
 
-  await page.getByTestId("docs-row-other.md").click();
+  await clickRow(page, "other.md");
   await expect.poll(async () => (await H(page)).stateCalls).toContainEqual([ROOT, "other.md"]);
   await expect(page.getByTestId("helper-summary-spinner")).toHaveCount(0);
   const before = (await H(page)).stateCalls.length;
@@ -244,7 +252,7 @@ test("helper result for another doc is not shown", async ({ page }) => {
   expect((await H(page)).stateCalls.length).toBe(before);
 
   // Back on notes.md, the saved result is there.
-  await page.getByTestId("docs-row-notes.md").click();
+  await clickRow(page, "notes.md");
   await expect(page.getByTestId("helper-summary")).toContainText("notes gist");
 });
 
@@ -256,8 +264,8 @@ test("a slow state response for the previous doc is not painted over the new one
   await open(page, "other.md");
   await expect(page.getByTestId("helper-summary")).toContainText("other gist");
   await page.evaluate(() => { window.__helper.delay["notes.md"] = 600; });
-  await page.getByTestId("docs-row-notes.md").click();
-  await page.getByTestId("docs-row-other.md").click();
+  await clickRow(page, "notes.md");
+  await clickRow(page, "other.md");
   await expect(page.getByTestId("helper-summary")).toContainText("other gist");
   await page.waitForTimeout(800);
   await expect(page.getByTestId("helper-summary")).toContainText("other gist");

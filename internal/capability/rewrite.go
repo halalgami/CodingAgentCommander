@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -171,9 +172,10 @@ func (s *Service) one(ctx context.Context, e profile.Effective, b Block) (Replac
 		c = s.image(ctx, e, b, raw)
 	}
 	switch {
-	case ctx.Err() != nil:
-		// Cut short (the hook gave up, or the budget ran out): not a verdict
-		// on the helper, so nothing is remembered.
+	case ctx.Err() != nil, c.noCache:
+		// Cut short (the hook gave up, or the budget ran out), or a condition
+		// the user can fix now: not a verdict on the helper, so nothing is
+		// remembered.
 	case c.notice != nil:
 		c.expires = s.now().Add(failureTTL) // a quota error recovers
 		s.cache.put(key, c)
@@ -236,11 +238,21 @@ func (s *Service) image(ctx context.Context, e profile.Effective, b Block, raw [
 			return cached{text: t}
 		}
 		n := &Notice{Kind: "image-helper", Message: label + " couldn't describe an image; using text read on this Mac."}
+		// A helper that knows why it's unavailable, and that it's temporary,
+		// says so (and the failure isn't cached).
+		var why interface{ NoticeMessage() string }
+		temporary := errors.As(err, &why)
 		if e.ImageText != config.WhereMac {
 			n.Message = label + " couldn't describe an image."
-			return cached{text: "[This model can't see images, and " + label + " was unavailable, so the user's image wasn't read.]", notice: n}
+			if temporary {
+				n.Message = why.NoticeMessage()
+			}
+			return cached{text: "[This model can't see images, and " + label + " was unavailable, so the user's image wasn't read.]", notice: n, noCache: temporary}
 		}
-		return cached{text: "[This model can't see images, and " + label + " was unavailable. Text read from the user's image on this Mac:]\n" + ocr, notice: n}
+		if temporary {
+			n.Message = why.NoticeMessage()
+		}
+		return cached{text: "[This model can't see images, and " + label + " was unavailable. Text read from the user's image on this Mac:]\n" + ocr, notice: n, noCache: temporary}
 	}
 	if ocr == "" {
 		return cached{text: "[This model can't see images. No text was found in the user's image on this Mac, and nothing else in it was seen; image description is " +

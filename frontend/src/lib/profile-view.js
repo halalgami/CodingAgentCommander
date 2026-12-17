@@ -3,7 +3,7 @@
 // validation. Mirrors internal/profile's rules for the editor preview; the
 // authoritative per-model summary comes from ProfileSummary.
 
-const PROVIDER_NAMES = { "ollama-cloud": "Ollama Cloud", bedrock: "AWS Bedrock", local: "this Mac" };
+const PROVIDER_NAMES = { "ollama-cloud": "Ollama Cloud", bedrock: "AWS Bedrock", local: "this Mac", "ollama-local": "this Mac" };
 const WHERE = { "ollama-cloud": "Ollama Cloud", bedrock: "AWS" };
 
 function helperText(h, catalog) {
@@ -11,7 +11,10 @@ function helperText(h, catalog) {
     const m = (catalog || []).find((x) => x.id === h.model);
     return m ? m.label : h.model;
   }
-  if (h?.provider === "local") return "a model on this Mac (needs setup)";
+  if (h?.provider === "local") {
+    const ready = (catalog || []).some((m) => m.provider === "ollama-local" && m.localChecked && !m.missing && (m.localRoles || []).includes("helper"));
+    return ready ? "a model on this Mac" : "a model on this Mac (needs setup)";
+  }
   return `the best ${PROVIDER_NAMES[h?.provider] || h?.provider} vision model`;
 }
 
@@ -67,4 +70,16 @@ export function duplicateOf(p) {
   c.name = `${p.name} copy`;
   c.overrides = c.overrides || [];
   return c;
+}
+
+// helperModelsFor is the editor's image-model list for a helper provider:
+// "local" lists only models on this Mac that passed the image check; a cloud
+// provider lists its rows that report vision.
+export function helperModelsFor(provider, catalog) {
+  const rows = Array.isArray(catalog) ? catalog : [];
+  if (!provider) return [];
+  if (provider === "local") {
+    return rows.filter((m) => m.provider === "ollama-local" && m.localChecked && !m.missing && (m.localRoles || []).includes("helper"));
+  }
+  return rows.filter((m) => m.provider === provider && (m.capabilities || []).includes("vision") && !m.retired);
 }

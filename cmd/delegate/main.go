@@ -146,14 +146,14 @@ func run(ctx context.Context, o options) (delegate.Result, error) {
 	// here — the worker would talk to ollama.com regardless.
 	resolved := make([]config.Model, len(cfg.Models))
 	for i, cm := range cfg.Models {
-		resolved[i] = cfg.ResolveModel(cm)
+		resolved[i] = cfg.ResolveModel(cm, "")
 	}
 
 	// The role's own resolved model, not delegate.ollamaAPIBase's "first
 	// ollama row in the catalog" fallback: a legacy config can carry a
 	// different inline api_base per model, and VerifyKey must probe the same
 	// host the worker will actually talk to.
-	roleModel := cfg.ResolveModel(m)
+	roleModel := cfg.ResolveModel(m, "")
 	px, err := delegate.StartProxy(ctx, resolved, masterKey, roleModel.APIBase)
 	if err != nil {
 		return zero, err

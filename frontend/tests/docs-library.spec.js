@@ -1,119 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-// Wails bindings do not exist in a plain browser, so stub window.go's App
-// before any app script runs. Go does the rendering now, so the stub returns
-// HTML — which also keeps these specs honest about the contract: the frontend
-// must not care how the HTML was produced.
-// opts.root overrides the resolved project root Go hands back in both listing
-// stubs (defaults to "/Users/me/proj", matching FILES). opts.sessionCwd
-// overrides SessionStats().cwd independently of that — "" reproduces a
-// session card whose stats have not polled a cwd yet, the shape of the row-
-// click-does-not-open defect. opts.allSinceStartFalse makes every entry in
-// the session listing sinceStart: false, the shape of the empty-since-set
-// defect (the session tab's fallback-to-everything path). opts.sessionCount
-// and opts.historyCount widen ListSessions/ListProjects beyond the single-row
-// default — the palette-crowding repro (Fix 3) needs enough rows ahead of
-// the config commands to push documents out of the rendered top 12.
-// opts.truncated marks both listings as cut at Go's cap. Each file's `type`
-// (Go's DocEntry.type) defaults to "other". opts.projects adds more roots
-// ({ root: files }) to the project listing/render stubs; window.__listDelay
-// ({ root: ms }) delays a project listing, to stage a stale response.
-export async function stubDocs(page, files, opts = {}) {
-  const root = opts.root ?? "/Users/me/proj";
-  const sessionCwd = "sessionCwd" in opts ? opts.sessionCwd : root;
-  const allSinceStartFalse = !!opts.allSinceStartFalse;
-  const sessionCount = opts.sessionCount ?? 1;
-  const historyCount = opts.historyCount ?? 1;
-  const truncated = !!opts.truncated;
-  const projects = opts.projects ?? {};
-  await page.addInitScript(({ seed, root, sessionCwd, allSinceStartFalse, sessionCount, historyCount, truncated, projects }) => {
-    const store = { ...seed };
-    window.__docStore = store;
-    window.__listDelay = {};
-    const storeFor = (r) => (r in projects ? projects[r] : store);
-    window.__opened = [];
-    window.runtime = window.runtime || {};
-    window.runtime.BrowserOpenURL = (u) => { window.__url = u; };
-    window.go = window.go || {};
-    window.go.main = window.go.main || {};
-    window.go.main.App = Object.assign(window.go.main.App || {}, {
-      // Entry 0 always resolves to exactly `root`, and has the highest
-      // lastOpened, so pickDocRoot's "most recently opened" fallback still
-      // picks the project FILES is stubbed against even when more rows exist.
-      ListProjects: async () => Array.from({ length: historyCount }, (_, i) => ({
-        folder: i === 0 ? root : `${root}-alt${i}`, label: i === 0 ? "proj" : `proj-alt${i}`,
-        lastModelID: "claude-opus-4-8", lastOpened: 9 - i, openCount: 1, pinned: false, missing: false,
-      })),
-      // One session by default so a card renders with docs-open-w1 (the
-      // session entry point), and its cwd matches FILES' root everywhere
-      // else. sessionCount widens this for the palette-crowding repro.
-      ListSessions: async () => Array.from({ length: sessionCount }, (_, i) => ({
-        windowID: `w${i + 1}`, name: `w${i + 1}`, model: "claude-opus-4-8",
-      })).filter((x) => !(window.__gone ?? []).includes(x.windowID)),
-      SessionStats: async () => ({
-        contextTokens: 1000, contextWindow: 1000000, band: "green",
-        turns: 1, model: "claude-opus-4-8", provider: "anthropic", uptimeSeconds: 60,
-        status: "active", remoteControl: false, cwd: sessionCwd,
-      }),
-      Config: async () => ([{ id: "claude-opus-4-8", label: "Opus 4.8", routed: false, ready: true }]),
-      // Go sorts newest first; insertion order stands in for that here.
-      ListProjectDocs: async (r) => {
-        const s = storeFor(r);
-        const ms = window.__listDelay[r] ?? 0;
-        if (ms) await new Promise((res) => setTimeout(res, ms));
-        return {
-          entries: Object.keys(s).map((rel, i) => ({ rel, modTime: 1000 - i, size: 10, type: s[rel].type ?? "other" })),
-          truncated,
-          root: r in projects ? r : root,
-        };
-      },
-      // Session-scoped listing carries the sinceStart flag. Every doc is
-      // "since this session started" except old.md, which exists solely so
-      // the session tab has something to hide -- unless allSinceStartFalse,
-      // which reproduces a freshly launched session whose since-set is empty.
-      ListSessionDocs: async (w) => (window.__sdCalls = (window.__sdCalls ?? 0) + 1, window.__sdLast = w, {
-        entries: Object.keys(store).map((rel, i) => ({
-          rel, modTime: 1000 - i, size: 10, type: store[rel].type ?? "other",
-          sinceStart: allSinceStartFalse ? false : rel !== "old.md",
-        })),
-        truncated,
-        root,
-      }),
-      RenderProjectDoc: async (r, rel) => {
-        // Mirrors Go's own guard: an empty root is refused, not silently
-        // accepted, so a component that forwards "" instead of the resolved
-        // root fails here exactly as it would against the real binding. A rel
-        // deleted from the store (and so from the listing) is refused too.
-        if (!r) throw new Error("no project folder given");
-        const d = storeFor(r)[rel];
-        if (!d) throw new Error(`refusing to open ${rel}: it is not a path inside the project`);
-        return { html: d.html, css: ".chroma{}", kind: d.kind ?? "markdown", lang: "", links: d.links ?? [] };
-      },
-      OpenProjectDoc: async (root, rel) => { window.__opened.push(rel); },
-    });
-  }, { seed: files, root, sessionCwd, allSinceStartFalse, sessionCount, historyCount, truncated, projects });
-}
-
-export const FILES = {
-  "notes.md": {
-    html: "<h1>Notes heading</h1><p>plain body text</p><p>link</p>",
-    links: [{ text: "site", href: "https://example.com" }, { text: "next", href: "./other.md" }],
-    type: "guide",
-  },
-  "other.md": { html: "<h1>Other heading</h1>", type: "guide" },
-  "main.go": { html: '<pre><code><span class="k">package</span> main</code></pre>', kind: "text" },
-  "inert.md": {
-    html: "<h1>Inert</h1>",
-    // javascript: and anchor-only are inert; ../../ climbs out of the project.
-    links: [
-      { text: "nope", href: "javascript:alert(1)" }, { text: "anchor", href: "#x" },
-      { text: "escape", href: "../../outside.md" },
-    ],
-  },
-  // Present only so the session tab has something to hide: ListSessionDocs
-  // above marks every OTHER file sinceStart.
-  "old.md": { html: "<h1>Old</h1>", type: "guide" },
-};
+import { stubDocs, FILES, openDirect, showList } from "./docs-helpers.js";
 
 const frame = (page) => page.frameLocator('[data-testid="docs-frame"]');
 
@@ -122,12 +9,6 @@ const frame = (page) => page.frameLocator('[data-testid="docs-frame"]');
 // source path), so this drives the same open through the window.__openDoc
 // seam App.svelte exposes in onMount -- the established pattern for reaching
 // Go-fed state from a spec (see window.__app, window.__packgen).
-export async function openDirect(page, rel) {
-  await page.goto("/?nointro");
-  await page.waitForFunction(() => typeof window.__openDoc === "function");
-  await page.evaluate((r) => window.__openDoc("/Users/me/proj", r), rel);
-}
-
 async function openList(page, windowID = "", sinceOnly = false) {
   await page.goto("/?nointro");
   await page.waitForFunction(() => typeof window.__openDocsList === "function");
@@ -341,6 +222,7 @@ test("deleted doc shows error and refresh recovers", async ({ page }) => {
   await page.getByTestId("docs-refresh").click();
   await expect(page.getByTestId("docs-reader-error")).toHaveCount(0);
   await expect(frame(page).locator("h1")).toHaveText("Notes heading");
+  await showList(page);
   await expect(page.getByTestId("docs-row-notes.md")).toBeVisible();
 });
 
@@ -394,11 +276,13 @@ test("the library closes on Escape when focus has fallen to the body", async ({ 
 });
 
 // Ported from "the document view offers a way back to the index": there is no
-// separate index any more — the list stays beside the open document.
-test("the list stays beside an opened document", async ({ page }) => {
+// separate index any more. Since reading mode (2026-12-13) the list folds to a
+// rail while a document is open, and the open document stays marked in it.
+test("the open document stays marked in the list", async ({ page }) => {
   await stubDocs(page, FILES);
   await openDirect(page, "notes.md");
   await expect(frame(page).locator("h1")).toHaveText("Notes heading");
+  await showList(page);
   await expect(page.getByTestId("docs-row-notes.md")).toBeVisible();
   await expect(page.getByTestId("docs-row-notes.md")).toHaveAttribute("aria-current", "true");
 });
@@ -434,6 +318,7 @@ test("opening a doc keeps the list and search", async ({ page }) => {
   await page.getByTestId("docs-search").fill("notes");
   await page.getByTestId("docs-row-notes.md").click();
   await expect(frame(page).locator("h1")).toHaveText("Notes heading");
+  await showList(page);
   await expect(page.getByTestId("docs-search")).toHaveValue("notes");
   await expect(page.getByTestId("docs-row-notes.md")).toBeVisible();
   await expect(page.getByTestId("docs-row-other.md")).not.toBeVisible();
@@ -589,6 +474,7 @@ test("pin moves a doc to the top of Recent and survives reload", async ({ page }
   await expect(page.getByTestId("docs-pin-toggle")).toHaveAttribute("aria-pressed", "false");
   await page.getByTestId("docs-pin-toggle").click();
   await expect(page.getByTestId("docs-pin-toggle")).toHaveAttribute("aria-pressed", "true");
+  await showList(page);
   await expect.poll(async () => (await rowOrder(page))[0]).toBe("docs-row-old.md");
 
   await page.reload();
@@ -630,6 +516,7 @@ test("in-doc link selects target in the library", async ({ page }) => {
   await page.getByRole("button", { name: /Links \(2\)/ }).click();
   await page.getByTestId("docs-link-1").click(); // ./other.md
   await expect(frame(page).locator("h1")).toHaveText("Other heading");
+  await showList(page);
   await expect(page.getByTestId("docs-row-other.md")).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("docs-row-notes.md")).not.toHaveAttribute("aria-current", "true");
 });
@@ -683,6 +570,7 @@ test("a corrupt pin entry is replaced, not crashed on", async ({ page }) => {
   await page.getByTestId("docs-row-old.md").click();
   await page.getByTestId("docs-pin-toggle").click();
   await expect(page.getByTestId("docs-pin-toggle")).toHaveAttribute("aria-pressed", "true");
+  await showList(page);
   expect((await rowOrder(page))[0]).toBe("docs-row-old.md");
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("commander.prefs.v2")).docPins);
   expect(saved["/Users/me/proj"]).toEqual(["old.md"]);
@@ -707,10 +595,11 @@ test("card badge is hidden at zero", async ({ page }) => {
   await expect(page.getByTestId("docs-badge-w1")).toHaveCount(0);
 });
 
-test("palette doc row opens library with list visible", async ({ page }) => {
+test("palette doc row opens library in reading mode, list one click away", async ({ page }) => {
   await stubDocs(page, FILES);
   await openViaPalette(page, "notes.md");
   await expect(page.getByTestId("docs-library")).toBeVisible();
+  await showList(page);
   await expect(page.getByTestId("docs-tab-recent")).toBeVisible();
   await expect(frame(page).locator("h1")).toHaveText("Notes heading");
 });
@@ -804,6 +693,7 @@ test("opening a document from outside the list clears a leftover search", async 
   await page.getByTestId("docs-search").fill("other");
   await expect(page.getByTestId("docs-row-notes.md")).toHaveCount(0);
   await page.evaluate(() => window.__openDoc("/Users/me/proj", "notes.md"));
+  await showList(page);
   await expect(page.getByTestId("docs-search")).toHaveValue("");
   await expect(page.getByTestId("docs-row-notes.md")).toBeVisible();
 });
@@ -874,9 +764,11 @@ test("openDoc on the session tab switches to Recent when the doc is not in the s
   await expect(page.getByTestId("docs-tab-session")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("docs-row-notes.md")).toBeVisible();
   await page.evaluate(() => window.__openDoc("/Users/me/proj", "other.md"));
+  await showList(page);
   await expect(page.getByTestId("docs-row-other.md")).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("docs-tab-session")).toHaveAttribute("aria-selected", "true");
   await page.evaluate(() => window.__openDoc("/Users/me/proj", "old.md"));
+  await showList(page);
   await expect(page.getByTestId("docs-tab-recent")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("docs-row-old.md")).toBeVisible();
   await expect(page.getByTestId("docs-row-old.md")).toHaveAttribute("aria-current", "true");
@@ -1001,6 +893,7 @@ for (const helper of [true, false]) {
       await page.getByTestId("helper-toggle").click();
       await expect(page.getByTestId("docs-helper-slot")).toHaveCount(0);
     }
+    await showList(page);
     await page.getByTestId("docs-search").focus();
     const fwd = await tabCycle(page, "Tab");
     expect(fwd).toContain("docs-frame");

@@ -38,8 +38,20 @@ export function CancelJoin() {
   return window['go']['main']['App']['CancelJoin']();
 }
 
+export function CancelLocalModel() {
+  return window['go']['main']['App']['CancelLocalModel']();
+}
+
+export function CancelLocalOllamaInstall() {
+  return window['go']['main']['App']['CancelLocalOllamaInstall']();
+}
+
 export function CancelPackGen() {
   return window['go']['main']['App']['CancelPackGen']();
+}
+
+export function CancelQualifyLocalModel() {
+  return window['go']['main']['App']['CancelQualifyLocalModel']();
 }
 
 export function CaptureScreenshot() {
@@ -48,6 +60,10 @@ export function CaptureScreenshot() {
 
 export function ChatLog(arg1, arg2) {
   return window['go']['main']['App']['ChatLog'](arg1, arg2);
+}
+
+export function CheckLocalModelUpdate(arg1) {
+  return window['go']['main']['App']['CheckLocalModelUpdate'](arg1);
 }
 
 export function ChooseRaidFolder() {
@@ -140,6 +156,10 @@ export function DiscardPackGen() {
 
 export function DiscoverBedrockModels(arg1, arg2) {
   return window['go']['main']['App']['DiscoverBedrockModels'](arg1, arg2);
+}
+
+export function DiscoverLocalModels() {
+  return window['go']['main']['App']['DiscoverLocalModels']();
 }
 
 export function DiscoverOllamaModels() {
@@ -250,6 +270,14 @@ export function InstallLitellmRuntime() {
   return window['go']['main']['App']['InstallLitellmRuntime']();
 }
 
+export function InstallLocalModel(arg1, arg2) {
+  return window['go']['main']['App']['InstallLocalModel'](arg1, arg2);
+}
+
+export function InstallLocalOllama() {
+  return window['go']['main']['App']['InstallLocalOllama']();
+}
+
 export function InstallPwsh() {
   return window['go']['main']['App']['InstallPwsh']();
 }
@@ -332,6 +360,26 @@ export function LitellmRuntimeStatus() {
 
 export function LoadCompanionPack() {
   return window['go']['main']['App']['LoadCompanionPack']();
+}
+
+export function LocalCandidates(arg1, arg2) {
+  return window['go']['main']['App']['LocalCandidates'](arg1, arg2);
+}
+
+export function LocalFit(arg1, arg2) {
+  return window['go']['main']['App']['LocalFit'](arg1, arg2);
+}
+
+export function LocalLastResult() {
+  return window['go']['main']['App']['LocalLastResult']();
+}
+
+export function LocalOllamaState() {
+  return window['go']['main']['App']['LocalOllamaState']();
+}
+
+export function LocalSettings() {
+  return window['go']['main']['App']['LocalSettings']();
 }
 
 export function LoopToolsStatus() {
@@ -462,6 +510,10 @@ export function ProjectSessions(arg1, arg2, arg3) {
   return window['go']['main']['App']['ProjectSessions'](arg1, arg2, arg3);
 }
 
+export function QualifyLocalModel(arg1) {
+  return window['go']['main']['App']['QualifyLocalModel'](arg1);
+}
+
 export function QueuedCount() {
   return window['go']['main']['App']['QueuedCount']();
 }
@@ -494,6 +546,10 @@ export function RecentProjects() {
   return window['go']['main']['App']['RecentProjects']();
 }
 
+export function RefreshLocalOllamaState() {
+  return window['go']['main']['App']['RefreshLocalOllamaState']();
+}
+
 export function RefreshModels() {
   return window['go']['main']['App']['RefreshModels']();
 }
@@ -504,6 +560,10 @@ export function ReleaseDraft(arg1, arg2) {
 
 export function ReleaseThread(arg1, arg2) {
   return window['go']['main']['App']['ReleaseThread'](arg1, arg2);
+}
+
+export function RemoveLocalModel(arg1, arg2) {
+  return window['go']['main']['App']['RemoveLocalModel'](arg1, arg2);
 }
 
 export function RemoveLoop(arg1) {
@@ -706,6 +766,14 @@ export function SetLiveFocus(arg1) {
   return window['go']['main']['App']['SetLiveFocus'](arg1);
 }
 
+export function SetLocalModelContext(arg1, arg2) {
+  return window['go']['main']['App']['SetLocalModelContext'](arg1, arg2);
+}
+
+export function SetLocalSettings(arg1) {
+  return window['go']['main']['App']['SetLocalSettings'](arg1);
+}
+
 export function SetLoopBlend(arg1) {
   return window['go']['main']['App']['SetLoopBlend'](arg1);
 }
@@ -742,6 +810,10 @@ export function StartFromMessage(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['StartFromMessage'](arg1, arg2, arg3, arg4);
 }
 
+export function StartLocalOllama(arg1) {
+  return window['go']['main']['App']['StartLocalOllama'](arg1);
+}
+
 export function StartPackGen(arg1) {
   return window['go']['main']['App']['StartPackGen'](arg1);
 }
@@ -772,6 +844,10 @@ export function TakeStartupErrors() {
 
 export function TitleBarDoubleClick() {
   return window['go']['main']['App']['TitleBarDoubleClick']();
+}
+
+export function UpdateLocalModel(arg1, arg2) {
+  return window['go']['main']['App']['UpdateLocalModel'](arg1, arg2);
 }
 
 export function WSPort() {

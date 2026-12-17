@@ -2,7 +2,7 @@
   // The list column: search, tabs, rows. Selection and query live in `lib`
   // (docview.svelte.js) so reopening the library for the same project
   // restores them; everything that decides grouping/pin order is in docs.js.
-  import { lib } from "../docview.svelte.js";
+  import { lib, selectDoc } from "../docview.svelte.js";
   import { fuzzyFilter } from "../fuzzy.js";
   import { relDocTime, groupDocs, recentDocs } from "../docs.js";
 
@@ -57,7 +57,7 @@
   function dir(rel) { const p = rel.split("/"); p.pop(); return p.join("/") || "project root"; }
 </script>
 
-<div class="list">
+<div class="list" data-testid="docs-list">
   <input
     class="search" data-testid="docs-search" placeholder="Search documents…"
     bind:value={lib.query}
@@ -111,7 +111,7 @@
           <button
             class="row" class:on={e.rel === lib.sel} data-testid="docs-row-{e.rel}"
             aria-current={e.rel === lib.sel ? "true" : undefined}
-            title={e.rel} onclick={() => (lib.sel = e.rel)}
+            title={e.rel} onclick={() => selectDoc(e.rel)}
           >
             <span class="rmain">
               <span class="fn">{base(e.rel)}{#if e.sinceStart}<span class="pip" title="changed since this session started">•</span>{/if}</span>

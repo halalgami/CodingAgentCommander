@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -52,9 +53,16 @@ func TestRenderDocMarkdownGolden(t *testing.T) {
 func TestRenderDocDropsEverythingDangerous(t *testing.T) {
 	html := renderDoc("kitchen-sink.md", fixture(t, "kitchen-sink.md")).HTML
 	low := strings.ToLower(html)
-	for _, forbidden := range []string{"<script", "onerror", "javascript:", "<img", "href=", " src=", " style=", " id="} {
+	for _, forbidden := range []string{"<script", "onerror", "javascript:", "<img", "href=", " src=", " style="} {
 		if strings.Contains(low, forbidden) {
 			t.Errorf("rendered HTML contains %q:\n%s", forbidden, html)
+		}
+	}
+	// The only ids are the generated heading ids, on h1–h3.
+	ids := regexp.MustCompile(`<([a-z0-9]+)[^>]* id="([^"]*)"`).FindAllStringSubmatch(low, -1)
+	for _, m := range ids {
+		if !regexp.MustCompile(`^h[1-3]$`).MatchString(m[1]) || !regexp.MustCompile(`^h-[0-9]+$`).MatchString(m[2]) {
+			t.Errorf("unexpected id %q on <%s>", m[2], m[1])
 		}
 	}
 }
@@ -152,5 +160,80 @@ func TestRenderDocHandlesThisRepositorysOwnDocs(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(got.HTML), "href=") {
 		t.Error("an href survived on the real corpus")
+	}
+}
+
+func TestRenderDocHeadings(t *testing.T) {
+	got := renderDoc("a.md", "# A\n\n## B\n\n### C\n\n#### D\n")
+	want := []DocHeading{{1, "A", "h-1"}, {2, "B", "h-2"}, {3, "C", "h-3"}}
+	if len(got.Headings) != len(want) {
+		t.Fatalf("headings = %+v, want %+v", got.Headings, want)
+	}
+	for i := range want {
+		if got.Headings[i] != want[i] {
+			t.Errorf("heading %d = %+v, want %+v", i, got.Headings[i], want[i])
+		}
+	}
+	for _, tag := range []string{`<h1 id="h-1">`, `<h2 id="h-2">`, `<h3 id="h-3">`} {
+		if !strings.Contains(got.HTML, tag) {
+			t.Errorf("missing %s in %s", tag, got.HTML)
+		}
+	}
+	if strings.Contains(got.HTML, `<h4 id=`) {
+		t.Error("h4 must not get an id")
+	}
+	if text := renderDoc("a.txt", "# A"); text.Headings != nil {
+		t.Error("text files have no headings")
+	}
+}
+
+func TestHeadingTextIsPlain(t *testing.T) {
+	got := renderDoc("a.md", "## **Bold** `code`\n")
+	if len(got.Headings) != 1 || got.Headings[0].Text != "Bold code" {
+		t.Fatalf("headings = %+v, want one with text %q", got.Headings, "Bold code")
+	}
+}
+
+// The sanitizer is checked directly: goldmark already drops raw HTML, so a
+// markdown-level test would pass without the policy doing anything.
+func TestSanitizerIDPolicy(t *testing.T) {
+	p := docSanitizer()
+	if out := p.Sanitize(`<h2 id="h-1">x</h2>`); !strings.Contains(out, `id="h-1"`) {
+		t.Errorf("generated heading id dropped: %s", out)
+	}
+	for _, in := range []string{`<p id="h-1">x</p>`, `<h2 id="h-1x">x</h2>`, `<h2 id="x">x</h2>`, `<h4 id="h-1">x</h4>`} {
+		if out := p.Sanitize(in); strings.Contains(out, "id=") {
+			t.Errorf("%s kept an id: %s", in, out)
+		}
+	}
+	if out := p.Sanitize(`<a href="#h-1">x</a>`); strings.Contains(out, "href") {
+		t.Errorf("href survived: %s", out)
+	}
+}
+
+// The contents nav is built by Go after sanitizing: its hrefs are exactly the
+// generated heading targets, its text is escaped, and the sanitized body
+// still carries no href at all.
+func TestContentsHTML(t *testing.T) {
+	got := renderDoc("a.md", "# One\n\n## Two \\<b\\> &\n\n### Three\n\n[link](https://example.com)\n")
+	hrefs := regexp.MustCompile(`href="([^"]*)"`).FindAllStringSubmatch(got.ContentsHTML, -1)
+	var list []string
+	for _, h := range hrefs {
+		list = append(list, h[1])
+	}
+	if strings.Join(list, ",") != "#h-1,#h-2,#h-3" {
+		t.Errorf("contents hrefs = %v", list)
+	}
+	if !strings.HasPrefix(got.ContentsHTML, `<nav class="doc-contents"`) {
+		t.Errorf("contents = %s", got.ContentsHTML)
+	}
+	if strings.Contains(got.ContentsHTML, "<b>") || !strings.Contains(got.ContentsHTML, "&lt;b&gt;") {
+		t.Errorf("heading text not escaped: %s", got.ContentsHTML)
+	}
+	if strings.Contains(got.HTML, "href") {
+		t.Error("the document body gained an href")
+	}
+	if few := renderDoc("a.md", "# One\n\n## Two\n"); few.ContentsHTML != "" {
+		t.Error("fewer than 3 headings must give no contents")
 	}
 }

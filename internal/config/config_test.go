@@ -359,21 +359,21 @@ func TestResolveModelFillsFromProvider(t *testing.T) {
 		{Type: ProviderOpencodeGo, APIBase: ZenDefaultAPIBase},
 		{Type: ProviderBedrock, Region: "eu-west-1"},
 	}}
-	m := c.ResolveModel(Model{ID: "glm", Provider: ProviderOpencodeGo, Upstream: "openai/glm-5.2"})
+	m := c.ResolveModel(Model{ID: "glm", Provider: ProviderOpencodeGo, Upstream: "openai/glm-5.2"}, "")
 	if m.APIBase != ZenDefaultAPIBase || m.KeyEnv != ZenKeyEnv {
 		t.Fatalf("zen resolution failed: %+v", m)
 	}
 	// Inline legacy values win.
-	m = c.ResolveModel(Model{ID: "old", Provider: ProviderOpencodeGo, APIBase: "https://other", KeyEnv: "OTHER_KEY"})
+	m = c.ResolveModel(Model{ID: "old", Provider: ProviderOpencodeGo, APIBase: "https://other", KeyEnv: "OTHER_KEY"}, "")
 	if m.APIBase != "https://other" || m.KeyEnv != "OTHER_KEY" {
 		t.Fatalf("inline values must win: %+v", m)
 	}
-	m = c.ResolveModel(Model{ID: "br", Provider: ProviderBedrock})
+	m = c.ResolveModel(Model{ID: "br", Provider: ProviderBedrock}, "")
 	if m.Region != "eu-west-1" {
 		t.Fatalf("bedrock region resolution failed: %+v", m)
 	}
 	// Anthropic untouched.
-	if got := c.ResolveModel(Model{ID: "a", Provider: ProviderAnthropic}); got.KeyEnv != "" {
+	if got := c.ResolveModel(Model{ID: "a", Provider: ProviderAnthropic}, ""); got.KeyEnv != "" {
 		t.Fatalf("anthropic must not gain creds: %+v", got)
 	}
 }
@@ -529,7 +529,7 @@ func TestOllamaUpstreamAndID(t *testing.T) {
 
 func TestResolveModelOllama(t *testing.T) {
 	c := Config{Providers: []Provider{{Type: ProviderOllama, APIBase: OllamaDefaultAPIBase}}}
-	m := c.ResolveModel(Model{ID: "ollama-glm-5.3", Provider: ProviderOllama, Upstream: "ollama_chat/glm-5.3"})
+	m := c.ResolveModel(Model{ID: "ollama-glm-5.3", Provider: ProviderOllama, Upstream: "ollama_chat/glm-5.3"}, "")
 	if m.APIBase != OllamaDefaultAPIBase {
 		t.Errorf("APIBase = %q, want %q", m.APIBase, OllamaDefaultAPIBase)
 	}
@@ -549,7 +549,7 @@ func TestResolveModelOllamaFallsBackToDefaultBase(t *testing.T) {
 	// A provider entry written before the base was defaulted, or hand-edited
 	// empty, must still resolve to a usable endpoint.
 	c := Config{Providers: []Provider{{Type: ProviderOllama}}}
-	m := c.ResolveModel(Model{ID: "ollama-glm-5.3", Provider: ProviderOllama})
+	m := c.ResolveModel(Model{ID: "ollama-glm-5.3", Provider: ProviderOllama}, "")
 	if m.APIBase != OllamaDefaultAPIBase {
 		t.Errorf("APIBase = %q, want %q", m.APIBase, OllamaDefaultAPIBase)
 	}

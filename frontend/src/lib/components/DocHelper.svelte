@@ -7,6 +7,7 @@
   import { app } from "../stores.svelte.js";
   import { prefs, setPref } from "../prefs.svelte.js";
   import { docHelperRun, docHelperCancel, docHelperState, onDocHelperDone } from "../projectdocs.js";
+  import { localStartKind } from "../local-start.js";
   import { pickHelperModel, helperProviders, helperModelsFor } from "../docs.js";
   import { providerDisplayLabel } from "../modelGroups.js";
   import DocHelperResult from "./DocHelperResult.svelte";
@@ -104,6 +105,8 @@
       if (action === "ask") question = "";
       await fetchState(r, rl);
     } catch (e) {
+      const kind = localStartKind(e);
+      if (kind) { app.localStart = { kind, retry: () => run(action) }; return; }
       if (k === key) errors[action] = msg(e);
     } finally {
       if (k === key) starting[action] = false;

@@ -32,6 +32,92 @@ type Model struct {
 	// Capabilities as Ollama lists them ("completion", "tools", "thinking",
 	// "vision", ...). Empty means the listing didn't say.
 	Capabilities []string `json:"capabilities"`
+	// Remote: served by ollama.com through the local daemon (remote_host /
+	// remote_model set, or a ":cloud"/"-cloud" tag). Never a local model.
+	Remote bool `json:"remote"`
+}
+
+// isCloudTag reports a tag the local daemon forwards to ollama.com.
+func isCloudTag(name string) bool {
+	return strings.HasSuffix(name, ":cloud") || strings.HasSuffix(name, "-cloud")
+}
+
+// Arch is what memory estimation needs from a model's metadata: the layer
+// count, the KV heads summed over layers (a per-layer array is summed, a
+// scalar multiplied by the layer count), the per-head key and value widths
+// (defaulting to embedding_length / head_count) and the trained context.
+type Arch struct {
+	Blocks, KVSum, KeyLen, ValLen, CtxLen int
+}
+
+// ArchFromKV reads Arch from GGUF-style metadata ("general.architecture",
+// "<arch>.block_count", ...). get returns a number, or a []any of numbers.
+// Nil when the architecture or the layer count is missing.
+func ArchFromKV(get func(key string) (any, bool)) *Arch {
+	av, ok := get("general.architecture")
+	arch, _ := av.(string)
+	if !ok || arch == "" {
+		return nil
+	}
+	num := func(k string) int {
+		v, ok := get(arch + "." + k)
+		if !ok {
+			return 0
+		}
+		return toInt(v)
+	}
+	a := Arch{Blocks: num("block_count"), CtxLen: num("context_length")}
+	if a.Blocks <= 0 {
+		return nil
+	}
+	if v, ok := get(arch + ".attention.head_count_kv"); ok {
+		if arr, isArr := v.([]any); isArr {
+			for _, x := range arr {
+				a.KVSum += toInt(x)
+			}
+		} else {
+			a.KVSum = toInt(v) * a.Blocks
+		}
+	} else {
+		a.KVSum = num("attention.head_count") * a.Blocks
+	}
+	a.KeyLen, a.ValLen = num("attention.key_length"), num("attention.value_length")
+	if heads := num("attention.head_count"); heads > 0 {
+		def := num("embedding_length") / heads
+		if a.KeyLen == 0 {
+			a.KeyLen = def
+		}
+		if a.ValLen == 0 {
+			a.ValLen = def
+		}
+	}
+	if a.KVSum == 0 || a.KeyLen+a.ValLen == 0 {
+		// The metadata doesn't say (some newer formats): the fit is unknown,
+		// never "no KV cache".
+		return nil
+	}
+	return &a
+}
+
+func toInt(v any) int {
+	switch x := v.(type) {
+	case float64:
+		return int(x)
+	case int:
+		return x
+	case int64:
+		return int(x)
+	case uint64:
+		return int(x)
+	case uint32:
+		return int(x)
+	case int32:
+		return int(x)
+	case json.Number:
+		n, _ := x.Int64()
+		return int(n)
+	}
+	return 0
 }
 
 // ErrKeyRejected reports that the upstream refused the API key.
@@ -104,6 +190,8 @@ func ListModels(ctx context.Context, apiBase string) ([]Model, error) {
 		Models []struct {
 			Name         string   `json:"name"`
 			Capabilities []string `json:"capabilities"`
+			RemoteHost   string   `json:"remote_host"`
+			RemoteModel  string   `json:"remote_model"`
 		} `json:"models"`
 	}
 	// Cap the body: apiBase is user-supplied, and an unbounded decode would let
@@ -116,7 +204,8 @@ func ListModels(ctx context.Context, apiBase string) ([]Model, error) {
 		if m.Name == "" {
 			continue
 		}
-		out = append(out, Model{ID: m.Name, Label: "Ollama · " + m.Name, Capabilities: m.Capabilities})
+		out = append(out, Model{ID: m.Name, Label: "Ollama · " + m.Name, Capabilities: m.Capabilities,
+			Remote: m.RemoteHost != "" || m.RemoteModel != "" || isCloudTag(m.Name)})
 	}
 	return out, nil
 }
@@ -132,6 +221,10 @@ type Info struct {
 	ThinkingLevels []string
 	// ThinkingDefault normalised the same way; "" when none is published.
 	ThinkingDefault string
+	// Remote: answered by ollama.com through the local daemon (see Model).
+	Remote bool
+	// Arch from model_info; nil when it doesn't say (Ollama Cloud).
+	Arch *Arch
 }
 
 var (
@@ -183,11 +276,32 @@ func Show(ctx context.Context, apiBase, name string) (Info, error) {
 			Values  []any `json:"values"`
 			Default any   `json:"default"`
 		} `json:"thinking"`
+		RemoteHost  string `json:"remote_host"`
+		RemoteModel string `json:"remote_model"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return Info{}, fmt.Errorf("ollama show %s: decode: %w", name, err)
 	}
-	info := Info{Capabilities: body.Capabilities}
+	info := Info{Capabilities: body.Capabilities,
+		Remote: body.RemoteHost != "" || body.RemoteModel != "" || isCloudTag(name)}
+	// Only the architecture keys are decoded (small values); the vocabulary
+	// arrays in model_info are never unpacked.
+	info.Arch = ArchFromKV(func(k string) (any, bool) {
+		raw, ok := body.ModelInfo[k]
+		if !ok || len(raw) > 1<<16 {
+			return nil, false
+		}
+		var v any
+		d := json.NewDecoder(strings.NewReader(string(raw)))
+		d.UseNumber()
+		if d.Decode(&v) != nil {
+			return nil, false
+		}
+		if arr, isArr := v.([]any); isArr {
+			return arr, true
+		}
+		return v, true
+	})
 	keys := make([]string, 0, len(body.ModelInfo))
 	for k := range body.ModelInfo {
 		if strings.HasSuffix(k, ".context_length") {

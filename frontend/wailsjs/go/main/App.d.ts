@@ -11,6 +11,7 @@ import {bedrock} from '../models';
 import {zen} from '../models';
 import {stats} from '../models';
 import {router} from '../models';
+import {localollama} from '../models';
 import {config} from '../models';
 import {progress} from '../models';
 import {sidebar} from '../models';
@@ -33,11 +34,19 @@ export function CancelCode():Promise<void>;
 
 export function CancelJoin():Promise<void>;
 
+export function CancelLocalModel():Promise<void>;
+
+export function CancelLocalOllamaInstall():Promise<void>;
+
 export function CancelPackGen():Promise<main.PackGenState>;
+
+export function CancelQualifyLocalModel():Promise<void>;
 
 export function CaptureScreenshot():Promise<string>;
 
 export function ChatLog(arg1:string,arg2:string):Promise<Array<transcripts.ChatMsg>>;
+
+export function CheckLocalModelUpdate(arg1:string):Promise<main.UpdateView>;
 
 export function ChooseRaidFolder():Promise<main.RaidPackView>;
 
@@ -84,6 +93,8 @@ export function DependencyStatus():Promise<Array<deps.Tool>>;
 export function DiscardPackGen():Promise<void>;
 
 export function DiscoverBedrockModels(arg1:string,arg2:string):Promise<Array<bedrock.Model>>;
+
+export function DiscoverLocalModels():Promise<Array<main.OllamaModel>>;
 
 export function DiscoverOllamaModels():Promise<Array<main.OllamaModel>>;
 
@@ -139,6 +150,10 @@ export function InspectPackGenBase(arg1:string):Promise<main.PackGenBase>;
 
 export function InstallLitellmRuntime():Promise<void>;
 
+export function InstallLocalModel(arg1:string,arg2:number):Promise<void>;
+
+export function InstallLocalOllama():Promise<void>;
+
 export function InstallPwsh():Promise<void>;
 
 export function InviteCode(arg1:string,arg2:string):Promise<rooms.CodeView>;
@@ -180,6 +195,16 @@ export function ListSessions():Promise<Array<main.SessionInfo>>;
 export function LitellmRuntimeStatus():Promise<router.RuntimeStatus>;
 
 export function LoadCompanionPack():Promise<main.Pack>;
+
+export function LocalCandidates(arg1:string,arg2:string):Promise<Array<main.CandidateView>>;
+
+export function LocalFit(arg1:string,arg2:number):Promise<main.FitView>;
+
+export function LocalLastResult():Promise<main.LocalResultView>;
+
+export function LocalOllamaState():Promise<localollama.State>;
+
+export function LocalSettings():Promise<main.LocalSettingsView>;
 
 export function LoopToolsStatus():Promise<main.LoopToolsInfo>;
 
@@ -245,6 +270,8 @@ export function ProjectRooms(arg1:Array<string>):Promise<Record<string, main.Pro
 
 export function ProjectSessions(arg1:string,arg2:string,arg3:string):Promise<Array<main.SessionRow>>;
 
+export function QualifyLocalModel(arg1:string):Promise<main.QualifyView>;
+
 export function QueuedCount():Promise<number>;
 
 export function QuitAnyway():Promise<void>;
@@ -261,11 +288,15 @@ export function RateLoopWindow(arg1:number,arg2:number):Promise<main.LoopCandida
 
 export function RecentProjects():Promise<Array<main.ProjectRoom>>;
 
+export function RefreshLocalOllamaState():Promise<localollama.State>;
+
 export function RefreshModels():Promise<void>;
 
 export function ReleaseDraft(arg1:string,arg2:string):Promise<void>;
 
 export function ReleaseThread(arg1:string,arg2:string):Promise<void>;
+
+export function RemoveLocalModel(arg1:string,arg2:boolean):Promise<main.RemoveView>;
 
 export function RemoveLoop(arg1:string):Promise<main.Pack>;
 
@@ -367,6 +398,10 @@ export function SetLedgerExcluded(arg1:Array<string>):Promise<void>;
 
 export function SetLiveFocus(arg1:boolean):Promise<void>;
 
+export function SetLocalModelContext(arg1:string,arg2:number):Promise<void>;
+
+export function SetLocalSettings(arg1:main.LocalSettingsView):Promise<void>;
+
 export function SetLoopBlend(arg1:string):Promise<main.Pack>;
 
 export function SetModelAutoContinue(arg1:string,arg2:boolean):Promise<void>;
@@ -385,6 +420,8 @@ export function SidebarLayout():Promise<sidebar.Layout>;
 
 export function StartFromMessage(arg1:string,arg2:string,arg3:string,arg4:string):Promise<main.SessionInfo>;
 
+export function StartLocalOllama(arg1:boolean):Promise<void>;
+
 export function StartPackGen(arg1:main.PackGenRequest):Promise<main.PackGenState>;
 
 export function Stats(arg1:stats.Query):Promise<stats.Result>;
@@ -400,6 +437,8 @@ export function SwapModel(arg1:string,arg2:string,arg3:boolean):Promise<main.Ses
 export function TakeStartupErrors():Promise<Array<string>>;
 
 export function TitleBarDoubleClick():Promise<void>;
+
+export function UpdateLocalModel(arg1:string,arg2:number):Promise<void>;
 
 export function WSPort():Promise<number>;
 

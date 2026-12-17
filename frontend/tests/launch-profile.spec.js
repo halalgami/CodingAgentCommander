@@ -30,6 +30,9 @@ async function stub(page, { models, bound = {}, last = {} } = {}) {
       ProfileSummary: async (pid, mid) => {
         const m = models.find((x) => x.id === mid);
         if (m && !m.routed) return { lines: [], mismatch: "", native: true };
+        if (m?.provider === "ollama-local") return { lines: [`${pid} local`], mismatch: "", native: false,
+          memoryWarning: "talk:30b and eyes:12b together need 41.4 GB; this Mac allows about 30.2 GB for models. Expect slowdowns or failed requests.",
+          localQueueNote: "Runs one request at a time on this Mac: subagents and the image helper wait their turn." };
         return { lines: [`${pid} does things for ${mid}`, "second line"],
           mismatch: pid === "aws-only" && m?.provider !== "bedrock" ? `This profile keeps work in AWS, but ${m?.label} runs on Ollama Cloud.` : "", native: false };
       },
@@ -158,4 +161,13 @@ test("chat-log resume leaves the panel's profile alone", async ({ page }) => {
   await page.getByTestId("chat-log-resume").click();
   await expect.poll(() => page.evaluate(() => window.__launches.map((l) => l.kind + ":" + l.profile))).toEqual(["resume:"]);
   await expect(page.getByTestId("profile-select")).toContainText("Private (this Mac)");
+});
+
+const LOCAL = { id: "local-talk:30b", label: "talk:30b", provider: "ollama-local", routed: true, launchable: true };
+
+test("a local session model shows the memory warning and the queue note", async ({ page }) => {
+  await stub(page, { models: [LOCAL] });
+  await page.getByTestId("folder-input").fill("/tmp/p");
+  await expect(page.getByTestId("profile-memory-warning")).toContainText("together need 41.4 GB");
+  await expect(page.getByTestId("profile-queue-note")).toContainText("Runs one request at a time on this Mac");
 });

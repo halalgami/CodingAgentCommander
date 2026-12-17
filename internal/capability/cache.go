@@ -27,6 +27,9 @@ type cached struct {
 	notice  *Notice
 	expires time.Time // zero: kept until evicted; set for helper failures
 	media   string    // flattened images: the replacement's media type
+	// noCache: a temporary condition (a local Ollama that isn't running)
+	// that the user can fix at once; remembering it would outlast the fix.
+	noCache bool
 }
 
 func newLRU() *lru { return &lru{order: list.New(), items: map[string]*list.Element{}} }

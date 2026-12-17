@@ -72,7 +72,7 @@ func TestDocBindingsUseTheKeysTheViewerReads(t *testing.T) {
 	}{
 		{"DocListing", docWireKeys(t, listing), []string{"entries", "root", "truncated"}},
 		{"DocEntry", docWireKeys(t, listing.Entries), []string{"modTime", "rel", "sinceStart", "size", "type"}},
-		{"DocRender", docWireKeys(t, render), []string{"css", "html", "kind", "lang", "links"}},
+		{"DocRender", docWireKeys(t, render), []string{"contentsHtml", "css", "headings", "html", "kind", "lang", "links"}},
 		{"DocLink", docWireKeys(t, linked.Links), []string{"href", "text"}},
 	}
 	for _, tc := range cases {

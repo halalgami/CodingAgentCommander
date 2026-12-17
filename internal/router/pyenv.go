@@ -32,6 +32,22 @@ func pythonEnv(extra ...string) []string {
 	return env
 }
 
+// proxyEnv is pythonEnv for a LiteLLM proxy: OLLAMA_API_KEY inherited from
+// Commander's own environment is dropped. Commander passes the Ollama Cloud
+// key under its own name (ProxyEnvName); LiteLLM falls back to an
+// OLLAMA_API_KEY for every Ollama call, including the local base, so an
+// inherited one would be sent to whatever answers there.
+func proxyEnv(extra ...string) []string {
+	var out []string
+	for _, kv := range pythonEnv(extra...) {
+		if k, _, _ := strings.Cut(kv, "="); strings.EqualFold(k, "OLLAMA_API_KEY") {
+			continue // any case: Windows env names ignore it
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
 // hasEnvKey reports whether env assigns key a non-empty value. The comparison
 // is case-insensitive because Windows environment names are. An empty
 // assignment counts as absent: Python itself treats PYTHONIOENCODING="" as

@@ -19,6 +19,9 @@ func helperEnvFor(m config.Model, port int, masterKey string) (map[string]string
 // sure the router is up, then reads its port and the per-run master key the
 // same way startSession does.
 func (a *App) helperEnv(m config.Model) (map[string]string, error) {
+	if err := a.ensureLocal(m); err != nil {
+		return nil, err
+	}
 	if !m.IsRouted() {
 		return helperEnvFor(m, 0, "")
 	}

@@ -62,6 +62,10 @@ type App struct {
 	// sessions is the in-memory registry of launched sessions, keyed by
 	// tmux window id. Guarded by mu.
 	sessions map[string]*sessionRec
+	// lastSessions is the last list tmux answered with, shown while it cannot
+	// be reached; tmuxDown latches one error toast per outage. Under mu.
+	lastSessions []SessionInfo
+	tmuxDown     bool
 	// ledger owns the live session tracker, transcript ingest and (after
 	// opt-in) the persistent project history.
 	ledger   *ledgerSvc
@@ -139,6 +143,9 @@ type App struct {
 	// which matters more there: the archive is ~106 MB, so a double click would
 	// otherwise mean downloading it twice into the same staging directory.
 	pwshInstalling atomic.Bool
+
+	// lo is Ollama on this machine (Phase D): runtime, sources, install state.
+	lo localCtl
 	// statCache memoizes parsed transcript stats keyed by path, invalidated by
 	// mtime, so the 5s stats poll doesn't re-parse unchanged transcripts.
 	statCache map[string]statEntry
@@ -356,6 +363,9 @@ func (a *App) startup(ctx context.Context) {
 	// pip-user, and /etc/paths.d locations visible so tmux/claude/litellm
 	// resolve the same as from a terminal.
 	launch.AugmentPATH()
+	// Before anything lists windows: a lost socket is told apart from a dead
+	// server by what the host remembers here.
+	a.configureHost()
 	// After AugmentPATH so a Finder launch finds tmux. Off the startup path:
 	// a wedged tmux must not delay the window.
 	go logLaunch()
@@ -377,8 +387,11 @@ func (a *App) startup(ctx context.Context) {
 	a.wsToken = randomHex(24)
 	// Reap any litellm orphaned by a prior unclean exit before starting fresh.
 	a.reapedProxy = router.ReapStale(a.litellmConfigPath())
+	// And a local Ollama child a crash left running (never the user's own).
+	a.localRT().ReapStale()
+	a.reapQualifyLeftovers()
 	a.initProxyIdentity()
-	a.capInit(capability.NewService(capability.MacExtractor{}, capability.NewProxyDescriber(a.proxyTarget)))
+	a.capInit(capability.NewService(capability.MacExtractor{}, localAwareDescriber{inner: capability.NewProxyDescriber(a.proxyTarget), a: a}))
 	a.startWS()
 	// Pasted/captured attachments older than a week are this app's to delete;
 	// dropped files were never copied and are untouched.
@@ -401,10 +414,10 @@ func (a *App) startup(ctx context.Context) {
 	}
 	a.windows = winstate.Open(a.winStatePath())
 	a.sidebar = sidebar.Open(a.sidebarPath())
-	a.reconcile(a.reconcileWindows()) // adopt any windows surviving from a prior run
-	a.rebuildCapRegistry()            // routed sessions keep their profiles across a restart
-	a.resumeRoutedSessions()          // and get their proxy back (same port and key)
-	a.initCompanion()                 // load config, reconcile the overlay with its kind, push state
+	a.adoptSurvivingWindows() // adopt any windows surviving from a prior run
+	a.rebuildCapRegistry()    // routed sessions keep their profiles across a restart
+	a.resumeRoutedSessions()  // and get their proxy back (same port and key)
+	a.initCompanion()         // load config, reconcile the overlay with its kind, push state
 }
 
 func randomHex(n int) string {

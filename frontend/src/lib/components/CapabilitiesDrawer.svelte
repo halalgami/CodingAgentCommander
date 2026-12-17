@@ -3,10 +3,17 @@
   // leaves the Mac, folders and default — the built-ins, + New profile, and the
   // Helpers status (local state only; no network).
   import Drawer from "./Drawer.svelte";
+  import LocalModelsManage from "./LocalModelsManage.svelte";
   import { app, loadProfiles, loadHelperStatus, openProfileEditor, setDefaultProfileAction } from "../stores.svelte.js";
   import { jobLines, leavesChips, blankProfile, duplicateOf } from "../profile-view.js";
 
   let helpers = $state([]);
+  let localSection = $state(null);
+  // Providers' Manage button and the helper line ask to show Local models.
+  $effect(() => {
+    if (!app.focusLocalModels || !localSection) return;
+    requestAnimationFrame(() => localSection?.scrollIntoView({ block: "start" }));
+  });
   $effect(() => { loadProfiles(); loadHelperStatus().then((h) => (helpers = h)); });
 
   function usage(v) {
@@ -56,14 +63,24 @@
     {#each helpers as h (h.name)}
       <li data-testid="helper-{slug(h.name)}" class={h.state}>
         <span class="dot" aria-hidden="true"></span>
-        <span class="hn">{h.name}</span>
+        {#if h.name === "Local models"}
+          <button class="hn link" onclick={() => localSection?.scrollIntoView({ block: "start" })}>{h.name}</button>
+        {:else}
+          <span class="hn">{h.name}</span>
+        {/if}
         <span class="hd">{h.detail}</span>
       </li>
     {/each}
   </ul>
+
+  <section bind:this={localSection} data-testid="local-models-section">
+    <h3>Models on this Mac</h3>
+    <LocalModelsManage />
+  </section>
 </Drawer>
 
 <style>
+  .link { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline dotted; cursor: pointer; }
   .intro { color: var(--text-2); font-size: var(--fs-0); margin: 0 0 var(--sp-2); }
   .cards, .jobs, .helpers { list-style: none; margin: 0; padding: 0; }
   .cards { display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -91,6 +108,7 @@
   .ready .dot { background: var(--ok, #3c9); }
   .needs-setup .dot { background: var(--warn, #d93); }
   .unavailable .dot { background: var(--crit); }
+  .stopped .dot { background: var(--text-2); }
   .hn { color: var(--text-0); }
   .hd { color: var(--text-2); }
 </style>

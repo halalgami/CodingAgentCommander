@@ -5,7 +5,7 @@
   import { untrack } from "svelte";
   import Drawer from "./Drawer.svelte";
   import { app, closeProfileEditor, saveProfileAction, deleteProfileAction, setDefaultProfileAction, openProfileEditor } from "../stores.svelte.js";
-  import { jobLines, leavesChips, validate, duplicateOf } from "../profile-view.js";
+  import { jobLines, leavesChips, validate, duplicateOf, helperModelsFor } from "../profile-view.js";
 
   const pe = $derived(app.profileEdit);
   let draft = $state(null);
@@ -28,7 +28,7 @@
   const others = $derived(app.profiles.map((v) => v.profile));
   const errors = $derived(draft ? validate(draft, others) : []);
   const guardOK = $derived(!draft || draft.awsGuard || ack);
-  const helperModels = $derived((app.catalog || []).filter((m) => m.provider === draft?.imageHelper?.provider && (m.capabilities || []).includes("vision") && !m.retired));
+  const helperModels = $derived(helperModelsFor(draft?.imageHelper?.provider, app.catalog));
   const routedModels = $derived((app.catalog || []).filter((m) => m.routed !== false && m.provider !== "anthropic"));
   const isDefault = $derived(app.profiles.find((v) => v.profile.id === pe?.profile?.id)?.default);
 
@@ -81,7 +81,7 @@
         <option value="local">This Mac (local model)</option>
       </select>
     </label>
-    {#if draft.imageHelper.provider && draft.imageHelper.provider !== "local"}
+    {#if draft.imageHelper.provider}
       <label>Image model
         <select data-testid="pe-helper-model" bind:value={draft.imageHelper.model} disabled={ro}>
           <option value="">Best available</option>

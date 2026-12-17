@@ -80,3 +80,20 @@ func TestPythonEnvIgnoresEmptyOverride(t *testing.T) {
 		t.Errorf("empty override should not win: PYTHONIOENCODING = %q, want utf-8", got)
 	}
 }
+
+// Review 2026-12-15 (security): the proxy never inherits OLLAMA_API_KEY from
+// Commander's own environment. Commander passes the key under its own name;
+// an inherited one would reach whatever answers on the local Ollama base.
+func TestProxyEnvDropsInheritedOllamaKey(t *testing.T) {
+	t.Setenv("OLLAMA_API_KEY", "inherited-secret")
+	t.Setenv("Ollama_Api_Key", "inherited-secret") // Windows names ignore case
+	env := proxyEnv("COMMANDER_OLLAMA_CLOUD_KEY=x")
+	for _, kv := range env {
+		if k, _, _ := strings.Cut(kv, "="); strings.EqualFold(k, "OLLAMA_API_KEY") {
+			t.Fatalf("inherited key passed on: %q", kv)
+		}
+	}
+	if !hasEnvKey(env, "COMMANDER_OLLAMA_CLOUD_KEY") {
+		t.Fatal("Commander's own key was dropped")
+	}
+}

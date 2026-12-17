@@ -308,7 +308,8 @@
     <div class="pending" data-testid="launch-pending" role="status" aria-live="polite">
       <span class="spin" aria-hidden="true"></span>
       <span>{app.launching.resume ? "Resuming" : "Starting"} {app.launching.folder.split("/").filter(Boolean).pop()}…</span>
-      {#if app.launching.routed}<span class="why">the first routed session also starts the model proxy</span>{/if}
+      {#if app.localLoading}<span class="why" data-testid="pending-local-loading"><span class="spin lspin" data-testid="pending-local-spinner" aria-hidden="true"></span>{app.localLoading}</span>
+      {:else if app.launching.routed}<span class="why">the first routed session also starts the model proxy</span>{/if}
     </div>
   {/if}
   <ul class="sessions" data-testid="session-list" bind:this={listEl} class:dragging-list={drag?.active}>
@@ -499,6 +500,7 @@
     border: 2px solid var(--accent-dim); border-top-color: var(--accent);
     animation: spin 0.8s linear infinite;
   }
+  .lspin { display: inline-block; vertical-align: -1px; margin-right: 5px; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 </style>

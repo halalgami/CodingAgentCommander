@@ -35,6 +35,9 @@ type ModelInfo struct {
 	// they read Config(), not Models(), and ModelDetail's copy is unreachable
 	// from there.
 	Provider string `json:"provider"`
+	// Launchable: false for a model on this machine that hasn't passed the
+	// session check (config.Launchable). Pickers hide those rows.
+	Launchable bool `json:"launchable"`
 }
 
 // refreshAnthropicModels keeps the native side of the catalog current.
@@ -210,7 +213,7 @@ func (a *App) snapshotModels() []config.Model {
 	defer a.mu.Unlock()
 	out := make([]config.Model, 0, len(a.cfg.Models))
 	for _, m := range a.cfg.Models {
-		out = append(out, a.cfg.ResolveModel(m))
+		out = append(out, a.cfg.ResolveModel(m, a.localBase()))
 	}
 	return out
 }
@@ -223,7 +226,7 @@ func (a *App) modelByID(id string) (config.Model, bool) {
 	if !ok {
 		return config.Model{}, false
 	}
-	return a.cfg.ResolveModel(m), true
+	return a.cfg.ResolveModel(m, a.localBase()), true
 }
 
 // Config returns all models for the picker (native + routed), each flagged
@@ -241,7 +244,7 @@ func (a *App) Config() []ModelInfo {
 		ready, _ := modelReadyWith(m, creds)
 		out = append(out, ModelInfo{
 			ID: m.ID, Label: m.Label, Routed: m.IsRouted(), Ready: ready,
-			Default: m.ID == def, Provider: m.Provider,
+			Default: m.ID == def, Provider: m.Provider, Launchable: config.Launchable(m),
 		})
 	}
 	return out
@@ -592,6 +595,14 @@ type ModelDetail struct {
 	// Retired: Ollama didn't list the model at the last complete Discover.
 	Retired      bool     `json:"retired"`
 	Capabilities []string `json:"capabilities"`
+	// Ollama on this machine only.
+	LocalRoles   []string `json:"localRoles"`
+	LocalChecked bool     `json:"localChecked"`
+	LocalFail    string   `json:"localFail"`
+	NumCtx       int      `json:"numCtx"`
+	LocalSize    int64    `json:"localSize"`
+	LocalSource  string   `json:"localSource"`
+	Missing      bool     `json:"missing"`
 }
 
 // Models returns the full catalog for the admin panel.
@@ -606,6 +617,8 @@ func (a *App) Models() []ModelDetail {
 			ContextWindow: m.ContextWindow(), MaxOutputTokens: m.MaxOutputTokens,
 			AutoContinue: m.AutoContinueOn(), AutoContinueSet: m.AutoContinue != nil, AutoContinueReady: a.hookHTTP.Load(),
 			Retired: m.Retired, Capabilities: m.Capabilities,
+			LocalRoles: m.LocalRoles, LocalChecked: m.LocalChecked, LocalFail: m.LocalFail,
+			NumCtx: m.NumCtx, LocalSize: m.LocalSize, LocalSource: m.LocalSource, Missing: m.Missing,
 		})
 	}
 	return out
@@ -652,6 +665,10 @@ func (a *App) ListProviders() []ProviderInfo {
 			// stored" rather than "active" for this provider so the difference
 			// is not hidden.
 			info.Active = defined && keySet(config.OllamaKeyEnv)
+		case config.ProviderOllamaLocal:
+			// No key: defined is all it takes. Whether a runtime answers is
+			// shown separately (LocalOllamaState).
+			info.Active = defined
 		}
 		out = append(out, info)
 	}

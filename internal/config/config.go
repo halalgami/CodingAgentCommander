@@ -49,6 +49,59 @@ type Model struct {
 	// AutoContinue: nudge the model when it ends a turn right after announcing
 	// a step. nil = default (on for routed models, off for native Anthropic).
 	AutoContinue *bool `toml:"auto_continue,omitempty"`
+
+	// Ollama on this machine (provider ollama-local) only. NumCtx is the
+	// context chosen at install, sent as num_ctx and used as the window.
+	NumCtx int `toml:"num_ctx,omitempty"`
+	// LocalRoles are what qualification proved: "session", "helper".
+	LocalRoles []string `toml:"local_roles,omitempty"`
+	// LocalChecked: qualification has run. Unchecked rows are never offered.
+	LocalChecked bool   `toml:"local_checked,omitempty"`
+	LocalFail    string `toml:"local_fail,omitempty"` // why a check failed
+	LocalDigest  string `toml:"local_digest,omitempty"`
+	LocalSize    int64  `toml:"local_size,omitempty"`
+	// LocalKVPerToken is the KV cache per token of context (bytes), from the
+	// model's architecture: the memory warning adds it times NumCtx.
+	LocalKVPerToken int64 `toml:"local_kv_per_token,omitempty"`
+	// LocalSource: "library:<name>" or "hf:<repo>:<quant>".
+	LocalSource string `toml:"local_source,omitempty"`
+	// Missing: no longer listed by the local runtime (removed outside).
+	Missing bool `toml:"missing,omitempty"`
+}
+
+// LocalSettings are the user's choices for Ollama on this machine.
+type LocalSettings struct {
+	// StartWithoutAsking: start the user's own Ollama when a local model is
+	// needed, without the first-time question (owner decision, 2026-12-13:
+	// ask the first time, with "Don't ask again").
+	StartWithoutAsking bool `toml:"start_without_asking,omitempty"`
+}
+
+// HasLocalRole reports whether qualification gave the row this role.
+func (m Model) HasLocalRole(role string) bool {
+	for _, r := range m.LocalRoles {
+		if r == role {
+			return true
+		}
+	}
+	return false
+}
+
+// IsOllamaCloudTag reports an Ollama tag the local daemon forwards to
+// ollama.com (":cloud" or "-cloud" suffix). Such a model is not local.
+func IsOllamaCloudTag(name string) bool {
+	name = strings.TrimPrefix(name, OllamaUpstreamPrefix)
+	return strings.HasSuffix(name, ":cloud") || strings.HasSuffix(name, "-cloud")
+}
+
+// Launchable reports whether a model may start a session. Only ollama-local
+// rows can be refused: they need the session role from a completed check, and
+// must still be on this machine and not a cloud model behind the daemon.
+func Launchable(m Model) bool {
+	if m.Provider != ProviderOllamaLocal {
+		return true
+	}
+	return m.LocalChecked && !m.Missing && m.HasLocalRole("session") && !IsOllamaCloudTag(m.Upstream)
 }
 
 // DefaultContextWindow is the window assumed for a model whose limits are not
@@ -61,6 +114,9 @@ const DefaultContextWindow = 128_000
 // ContextWindow is the model's usable input window: the stored limit, else a
 // known Bedrock limit, else the fallback.
 func (m Model) ContextWindow() int {
+	if m.NumCtx > 0 {
+		return m.NumCtx
+	}
 	if m.MaxInputTokens > 0 {
 		return m.MaxInputTokens
 	}
@@ -142,6 +198,27 @@ const ProviderOpencodeGo = "opencode-go"
 // ProviderOllama is Ollama Cloud (routed through LiteLLM's ollama_chat provider).
 const ProviderOllama = "ollama-cloud"
 
+// ProviderOllamaLocal is Ollama on this machine: the same ollama_chat path,
+// with a loopback base resolved from the running runtime (never stored) and
+// no key.
+const ProviderOllamaLocal = "ollama-local"
+
+const (
+	// OllamaLocalDefaultBase is used until the runtime reports its own base.
+	OllamaLocalDefaultBase = "http://127.0.0.1:11434"
+	// LocalAPIKey is the literal api_key of every local LiteLLM entry. It is
+	// not a secret: it exists so LiteLLM's ollama_chat never falls back to the
+	// OLLAMA_API_KEY env (the Ollama Cloud key) for a local request.
+	LocalAPIKey = "ollama-local"
+)
+
+// LocalCatalogID is the catalog id of a local model: "local-" + the Ollama
+// name with "/" as "--" (the id is LiteLLM's model_name, where a slash would
+// parse as a provider prefix). Distinct from OllamaCatalogID's "ollama-".
+func LocalCatalogID(name string) string {
+	return "local-" + strings.ReplaceAll(strings.TrimPrefix(name, OllamaUpstreamPrefix), "/", "--")
+}
+
 // Type-level credential constants for definable providers. The key itself
 // lives in the OS keychain under this ref; only endpoint/region metadata is
 // stored in TOML.
@@ -169,7 +246,7 @@ type Provider struct {
 }
 
 // DefinableProviderTypes are the provider types a user may add.
-var DefinableProviderTypes = []string{ProviderOpencodeGo, ProviderBedrock, ProviderOllama}
+var DefinableProviderTypes = []string{ProviderOpencodeGo, ProviderBedrock, ProviderOllama, ProviderOllamaLocal}
 
 // ProviderByType returns the defined provider entry of the given type.
 func (c Config) ProviderByType(t string) (Provider, bool) {
@@ -210,8 +287,18 @@ func (c *Config) MigrateProviders() bool {
 // ResolveModel fills a model's empty provider-supplied fields (KeyEnv, APIBase,
 // Region) from its provider entry. Inline values from legacy configs win.
 // Launch/router/creds code paths consume resolved models only.
-func (c Config) ResolveModel(m Model) Model {
+//
+// localBase is the running local runtime's base ("" = not known yet). An
+// ollama-local row always takes it (or the default): its base is never stored,
+// because the runtime's port can change between runs.
+func (c Config) ResolveModel(m Model, localBase string) Model {
 	switch m.Provider {
+	case ProviderOllamaLocal:
+		m.APIBase = localBase
+		if m.APIBase == "" {
+			m.APIBase = OllamaLocalDefaultBase
+		}
+		m.KeyEnv = ""
 	case ProviderOpencodeGo:
 		p, ok := c.ProviderByType(ProviderOpencodeGo)
 		if m.APIBase == "" && ok {
@@ -319,7 +406,7 @@ func (m Model) EffortStyle() EffortStyle {
 	if !m.IsRouted() {
 		return EffortNone
 	}
-	if m.Provider == ProviderOllama {
+	if m.Provider == ProviderOllama || m.Provider == ProviderOllamaLocal {
 		// Known only after Discover recorded the model's published levels.
 		if len(m.ThinkingLevels) > 0 {
 			return EffortOllamaThink
@@ -409,9 +496,11 @@ type Config struct {
 	AnthropicCatalogRev int `toml:"anthropic_catalog_rev,omitempty"`
 	// DefaultProfile is the profile used for folders without one. A bare key,
 	// so it is declared before the arrays of tables (see above).
-	DefaultProfile string     `toml:"default_profile,omitempty"`
-	Models         []Model    `toml:"models"`
-	Providers      []Provider `toml:"providers,omitempty"`
+	DefaultProfile string `toml:"default_profile,omitempty"`
+	// Local holds settings for Ollama on this machine.
+	Local     LocalSettings `toml:"local,omitempty"`
+	Models    []Model       `toml:"models"`
+	Providers []Provider    `toml:"providers,omitempty"`
 	// Profiles are the user's own capability profiles (built-ins are not stored).
 	Profiles []Profile `toml:"profiles,omitempty"`
 }
@@ -428,6 +517,12 @@ func isBedrockClaude(m Model) bool {
 func SupportsVision(m Model) bool {
 	if isBedrockClaude(m) {
 		return true
+	}
+	// A local model sees images only once qualification proved it reads one;
+	// a "vision" capability alone has been seen to answer about images it
+	// never received.
+	if m.Provider == ProviderOllamaLocal {
+		return m.HasLocalRole("helper")
 	}
 	for _, c := range m.Capabilities {
 		if c == "vision" {
@@ -522,6 +617,28 @@ func Load(path string) (Config, error) {
 
 // Save writes the catalog to path as TOML (atomic temp+rename). Commander owns
 // this file's contents — comments/formatting are not preserved.
+// stripLocal drops what is never stored for ollama-local: the base (resolved
+// from the runtime each time) and any key ref.
+func stripLocal(c Config) Config {
+	models := make([]Model, len(c.Models))
+	for i, m := range c.Models {
+		if m.Provider == ProviderOllamaLocal {
+			m.APIBase, m.KeyEnv = "", ""
+		}
+		models[i] = m
+	}
+	c.Models = models
+	provs := make([]Provider, len(c.Providers))
+	for i, p := range c.Providers {
+		if p.Type == ProviderOllamaLocal {
+			p.APIBase = ""
+		}
+		provs[i] = p
+	}
+	c.Providers = provs
+	return c
+}
+
 func Save(path string, c Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -532,7 +649,7 @@ func Save(path string, c Config) error {
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	if err := toml.NewEncoder(tmp).Encode(c); err != nil {
+	if err := toml.NewEncoder(tmp).Encode(stripLocal(c)); err != nil {
 		tmp.Close()
 		return fmt.Errorf("encode config: %w", err)
 	}

@@ -6,6 +6,7 @@
   import { prefs, setPref } from "../prefs.svelte.js";
   import { replayIntro } from "./BootIntro.svelte";
   import HistorySettings from "./HistorySettings.svelte";
+  import { LocalSettings, SetLocalSettings } from "../../../wailsjs/go/main/App.js";
   import AsturlabSettings from "./AsturlabSettings.svelte";
   import RaidHeroines from "../raid/RaidHeroines.svelte";
   import MotionLoops from "../companion/MotionLoops.svelte";
@@ -36,6 +37,18 @@
     e.preventDefault();
     app.settingsTab = SETTINGS_TABS[to];
     tabEls[app.settingsTab]?.focus();
+  }
+
+  // Phase D: whether a model on this Mac may start the user's own Ollama
+  // without asking first.
+  let localStartWithout = $state(false);
+  $effect(() => {
+    if (app.settingsTab !== "sessions") return;
+    LocalSettings().then((v) => { localStartWithout = !!v?.startWithoutAsking; }).catch(() => {});
+  });
+  async function setLocalStart(on) {
+    localStartWithout = on;
+    try { await SetLocalSettings({ startWithoutAsking: on }); } catch {}
   }
 </script>
 
@@ -119,6 +132,12 @@
         onchange={(e) => setPref("rcAutoEnable", e.target.checked)} />
       Enable remote control on launch
       <span class="dim">native Anthropic sessions only</span>
+    </label>
+    <label class="check">
+      <input type="checkbox" data-testid="local-start-toggle" checked={localStartWithout}
+        onchange={(e) => setLocalStart(e.target.checked)} />
+      Start Ollama without asking
+      <span class="dim">when a model on this Mac needs it</span>
     </label>
     <HistorySettings />
     <AsturlabSettings />

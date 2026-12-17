@@ -259,8 +259,9 @@ func TestGenerateConfigOllama(t *testing.T) {
 	if !strings.Contains(got, "api_base: https://ollama.com") {
 		t.Errorf("api_base missing or suffixed:\n%s", got)
 	}
-	// Keys are referenced, never inlined.
-	if !strings.Contains(got, "api_key: os.environ/OLLAMA_API_KEY") {
+	// Keys are referenced, never inlined -- and under a name LiteLLM never
+	// reads on its own (ProxyEnvName).
+	if !strings.Contains(got, "api_key: os.environ/COMMANDER_OLLAMA_CLOUD_KEY") {
 		t.Errorf("api_key must be an os.environ ref:\n%s", got)
 	}
 	// Without this, Ollama thinks by default on every turn: the strip hook pops

@@ -1,6 +1,7 @@
 <script>
   import Drawer from "./Drawer.svelte";
   import { app, saveKey, clearKey, addProvider, removeProvider, providerLabel } from "../stores.svelte.js";
+  import LocalOllamaSection from "./LocalOllamaSection.svelte";
 
   let inputs = $state({});
   let errors = $state({});
@@ -55,11 +56,12 @@
         {#if p.type === "bedrock"}
           <input placeholder="region e.g. us-east-1" bind:value={regionInput} />
         {:else}
-          <p class="dim mono">{p.apiBase}</p>
+          <p class="dim mono">{p.type === "ollama-local" ? "Models on this Mac, on 127.0.0.1 only" : p.apiBase}</p>
         {/if}
         <button class="primary" data-testid="define-{p.type}" onclick={() => define(p)}>Define</button>
       {:else}
         {#if p.type === "bedrock"}<p class="dim">region: <span class="mono">{p.region}</span></p>
+        {:else if p.type === "ollama-local"}<LocalOllamaSection />
         {:else}<p class="dim mono">{p.apiBase}</p>{/if}
         {#each envsFor(p.type) as env (env)}
           {@const k = keyInfo(env)}

@@ -37,7 +37,7 @@ func (a *App) routerConfigAndEnv() ([]byte, []string, []string, error) {
 			seen[ref] = true
 			if val, gerr := secrets.Get(ref); gerr == nil && val != "" {
 				keyOK[ref] = true
-				env = append(env, ref+"="+val)
+				env = append(env, router.ProxyEnvName(ref)+"="+val)
 			}
 		}
 		return keyOK[ref]

@@ -17,7 +17,7 @@ func ProviderName(p string) string {
 		return "OpenCode Go"
 	case config.ProviderAnthropic:
 		return "Anthropic"
-	case config.HelperLocal:
+	case config.HelperLocal, config.ProviderOllamaLocal:
 		return "this Mac"
 	}
 	return p
@@ -52,7 +52,9 @@ func Summary(e Effective) []string {
 			prefix += "text read on this Mac; "
 		}
 		lines = append(lines, prefix+which+" described by "+e.Helper.Label+" ("+where+").")
-		leaves = append(leaves, "images to "+where)
+		if e.Helper.Provider != config.ProviderOllamaLocal {
+			leaves = append(leaves, "images to "+where)
+		}
 		if e.Helper.Provider == config.ProviderOllama {
 			costs = append(costs, "Ollama quota")
 		} else if e.Helper.Provider == config.ProviderBedrock {

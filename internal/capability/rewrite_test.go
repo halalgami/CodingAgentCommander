@@ -427,3 +427,29 @@ func TestRewriteHelperFailureWithoutOCR(t *testing.T) {
 		t.Errorf("got  %q\nwant %q", r[0].Text, want)
 	}
 }
+
+type noticeErr struct{ msg string }
+
+func (e noticeErr) Error() string         { return e.msg }
+func (e noticeErr) NoticeMessage() string { return e.msg }
+
+// A helper that is only temporarily unavailable (a local Ollama that isn't
+// running) says why in its notice, and the failure isn't remembered: once
+// Ollama runs, the next image is described.
+func TestRewriteTransientHelperFailureNotCached(t *testing.T) {
+	d := &fakeD{err: noticeErr{"Ollama isn't running; start it from Providers to use the local helper."}}
+	x := &fakeX{ocr: map[string]string{"a": "AA"}}
+	s := NewService(x, d)
+	e := profile.Effect(prof("ollama-first"), glm, cat)
+	_, n := s.Rewrite(context.Background(), e, []Block{img("a")})
+	if len(n) != 1 || n[0].Message != "Ollama isn't running; start it from Providers to use the local helper." {
+		t.Fatalf("notices %+v", n)
+	}
+	d.mu.Lock()
+	d.err, d.text = nil, "a red square"
+	d.mu.Unlock()
+	r, _ := s.Rewrite(context.Background(), e, []Block{img("a")})
+	if !strings.Contains(r[0].Text, "a red square") || len(d.calls) != 2 {
+		t.Fatalf("second call: %q (calls %v)", r[0].Text, d.calls)
+	}
+}

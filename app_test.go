@@ -741,7 +741,7 @@ func TestReconcileAdoptsOrphanWindows(t *testing.T) {
 	a.host = &captureHost{windows: []tmux.WindowState{{ID: "@0", Name: label, Cwd: "/tmp/proj"}}}
 
 	// Before reconcile the registry is empty -> SwapModel would say "unknown session".
-	a.reconcile(a.reconcileWindows())
+	a.adoptSurvivingWindows()
 
 	a.mu.Lock()
 	r := a.sessions["@0"]

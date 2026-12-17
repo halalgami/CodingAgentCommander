@@ -54,6 +54,12 @@
       <input type="checkbox" data-testid="{prefix}profile-remember" bind:checked={remember} />
       Remember for this folder
     </label>
+    {#if summary.localQueueNote}
+      <p class="dim" data-testid="{prefix}profile-queue-note">{summary.localQueueNote}</p>
+    {/if}
+    {#if summary.memoryWarning}
+      <p class="memwarn" data-testid="{prefix}profile-memory-warning" role="status">{summary.memoryWarning}</p>
+    {/if}
     {#if summary.mismatch}
       <div class="mismatch" data-testid="{prefix}profile-mismatch" role="status">
         <span>{summary.mismatch}</span>
@@ -78,6 +84,7 @@
     display: flex; flex-direction: column; gap: 6px;
   }
   .acts { display: flex; gap: var(--sp-1); }
+  .memwarn { margin: 0; color: var(--warn); font-size: var(--fs-0); }
   .ghost {
     background: var(--surface-2); color: var(--text-1); border: 1px solid var(--border-0);
     border-radius: var(--r-2); padding: 3px 8px; cursor: pointer; font-size: var(--fs-0);

@@ -104,6 +104,14 @@ func preflightTitle(k router.ProbeKind, name string) string {
 // key and router checks it depends on. A no-op for native models and when the
 // user chose to launch anyway.
 func (a *App) checkRouted(m config.Model, skipCheck bool) (warning string, err error) {
+	// Ollama on this machine must be running whatever the user chose about
+	// the check (ensure, then load the model, then the check itself).
+	if err := a.ensureLocal(m); err != nil {
+		return "", err
+	}
+	if err := a.warmLocal(m); err != nil {
+		return "", err
+	}
 	if !m.IsRouted() || skipCheck {
 		return "", nil
 	}

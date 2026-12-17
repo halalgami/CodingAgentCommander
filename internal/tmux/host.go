@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/halalgami/CodingAgentCommander/internal/proc"
 )
@@ -67,6 +68,15 @@ type ExecHost struct {
 	pasteMu  sync.Mutex
 	pasteOK  bool
 	pasteSeq atomic.Uint64
+
+	// The server last reached, so a lost socket can be told apart from a
+	// server that is really gone. See server.go.
+	srvMu      sync.Mutex
+	srv        ServerRef
+	srvLoaded  bool
+	srvChecked time.Time
+	stateFile  string
+	healMu     sync.Mutex
 }
 
 // NewExecHost returns an ExecHost.
@@ -104,8 +114,21 @@ func (h *ExecHost) Launch(spec LaunchSpec) (WindowState, error) {
 	// sets, in case the two ever drift apart.
 	stale := append(append([]string{}, spec.ClearEnv...), envKeys(spec.Env)...)
 
+	exists := h.hasSession(spec.SessionName)
+	if !exists {
+		healed, alive := h.reconnect()
+		if alive && !healed {
+			// Starting a server now would take the socket path from the live
+			// one, and its sessions could never be reached again.
+			return WindowState{}, fmt.Errorf("tmux launch: %w", ErrServerUnreachable)
+		}
+		if healed {
+			exists = h.hasSession(spec.SessionName)
+		}
+	}
+
 	var args []string
-	if h.hasSession(spec.SessionName) {
+	if exists {
 		// Clear first: the session may still carry values from a build that
 		// predates this fix, or from the server-wide environment.
 		h.clearEnv(spec.SessionName, stale)
@@ -167,22 +190,47 @@ func (h *ExecHost) clearEnv(session string, names []string) {
 // tmux server yet) is empty-not-error; anything else — including a missing
 // tmux binary — must surface, or the UI silently blanks (the Finder-launch
 // bare-PATH failure mode).
+//
+// "No server" is checked against the server last reached: if that process is
+// still running, its socket was lost — reconnect, or report
+// ErrServerUnreachable. See server.go.
 func (h *ExecHost) List(session string) ([]WindowState, error) {
+	return h.list(session, true)
+}
+
+func (h *ExecHost) list(session string, mayHeal bool) ([]WindowState, error) {
 	out, err := tmuxCmd("list-windows", "-t", session,
 		"-F", "#{window_id}\t#{window_name}\t#{window_active}\t#{pane_current_path}").Output()
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			msg := string(ee.Stderr)
-			if strings.Contains(msg, "can't find session") ||
-				strings.Contains(msg, "no server running") ||
+			if strings.Contains(msg, "can't find session") {
+				if h.ourServerElsewhere() {
+					return nil, fmt.Errorf("tmux list-windows: %w", ErrServerUnreachable)
+				}
+				h.remember()
+				return nil, nil
+			}
+			if strings.Contains(msg, "no server running") ||
 				strings.Contains(msg, "error connecting") {
+				if !mayHeal {
+					return nil, fmt.Errorf("tmux list-windows: %w", ErrServerUnreachable)
+				}
+				healed, alive := h.reconnect()
+				if healed {
+					return h.list(session, false)
+				}
+				if alive {
+					return nil, fmt.Errorf("tmux list-windows: %w", ErrServerUnreachable)
+				}
 				return nil, nil
 			}
 			return nil, fmt.Errorf("tmux list-windows: %w: %s", err, strings.TrimSpace(msg))
 		}
 		return nil, fmt.Errorf("tmux list-windows: %w", err)
 	}
+	h.remember()
 	var ws []WindowState
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		if line == "" {

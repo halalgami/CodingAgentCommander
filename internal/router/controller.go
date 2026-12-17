@@ -155,7 +155,7 @@ func (c *Controller) Start() error {
 	}
 	// proc.Hide suppresses a console window on Windows (no-op elsewhere).
 	cmd := proc.Hide(exec.Command(bin, litellmArgs(c.ConfigPath, c.Port)...))
-	cmd.Env = pythonEnv(c.Env...)
+	cmd.Env = proxyEnv(c.Env...)
 	// Run from the config dir so the strip_thinking callback module (written
 	// alongside the yaml) is importable by litellm.
 	cmd.Dir = filepath.Dir(c.ConfigPath)

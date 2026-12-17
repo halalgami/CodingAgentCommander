@@ -56,6 +56,43 @@ export function docSrcdoc(bodyHTML, extraCSS, vars) {
     `<style>${root}${DOC_CSS}${extraCSS ?? ""}</style></head><body>${bodyHTML}</body></html>`;
 }
 
+// showContents: the contents toggle is offered from three headings up.
+export function showContents(headings) {
+  return Array.isArray(headings) && headings.length >= 3;
+}
+
+// The exact shape Go's contentsHTML builds: "#h-n" targets only, escaped text.
+// Anything else is refused here too, so the base below can never be paired
+// with an href Go didn't write.
+const CONTENTS_SHAPE = /^<nav class="doc-contents" aria-label="Contents"><ol>(<li class="l[1-3]"><a href="#h-[0-9]{1,5}">[^<>"]*<\/a><\/li>)+<\/ol><\/nav>$/;
+
+const CONTENTS_CSS = `
+  body { max-width: none; margin: 0; padding: 0; }
+  nav.doc-contents {
+    position: fixed; top: 0; left: 0; bottom: 0; width: 240px; overflow-y: auto;
+    padding: 14px 12px; border-right: 1px solid var(--doc-border, #2a2e35);
+    background: var(--doc-bg, #14161a); font-size: 13px; line-height: 1.45; box-sizing: border-box;
+  }
+  nav.doc-contents ol { list-style: none; margin: 0; padding: 0; }
+  nav.doc-contents li { margin: 0 0 6px; }
+  nav.doc-contents li.l2 { padding-left: 12px; } nav.doc-contents li.l3 { padding-left: 24px; }
+  nav.doc-contents a { color: var(--doc-dim, #a9b0ba); text-decoration: none; cursor: pointer; }
+  nav.doc-contents a:hover { color: var(--doc-fg, #e6e6e6); }
+  main.doc-main { margin-left: 240px; padding: 16px 18px 48px; }
+  main.doc-main > * { max-width: 72ch; margin-left: auto; margin-right: auto; }
+`;
+
+// docContentsSrcdoc is docSrcdoc with Go's contents nav inside the frame.
+// The jump is a same-document "#h-n" link, which stays in the document only
+// under <base href="about:srcdoc"> -- without it the srcdoc inherits the app's
+// base URL and the link navigates the frame away (Phase D Task 1, D-E11,
+// guarded by tests/doc-jump.spec.js). A nav of any other shape gets neither.
+export function docContentsSrcdoc(bodyHTML, extraCSS, vars, nav) {
+  if (typeof nav !== "string" || !CONTENTS_SHAPE.test(nav)) return docSrcdoc(bodyHTML, extraCSS, vars);
+  const out = docSrcdoc(`${nav}<main class="doc-main">${bodyHTML}</main>`, (extraCSS ?? "") + CONTENTS_CSS, vars);
+  return out.replace("<head>", '<head><base href="about:srcdoc">');
+}
+
 // pickDocRoot chooses the one project whose documents are listed: the selected
 // session's cwd, else the most recently opened project. Go sorts ListProjects
 // pinned-first, so "newest" is computed here rather than taken from entry zero.
